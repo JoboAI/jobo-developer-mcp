@@ -3,15 +3,18 @@
 Remote MCP server for people writing code against the Jobo REST API. It sits in a coding agent (Claude
 Code, Cursor and the like) and answers the questions an integration raises: which company id, which
 occupation id, which exact filter value, which field of the request body. It can check a set of filters and
-write out the request for them, for job search and for Hiring Signals. It never runs a job search and never
-reads a signal.
+write out the request for them, for job search and for Hiring Signals. For a signed-in user it also adds
+companies to their Managed Feed and makes, changes and deletes their saved feeds. It never runs a job search
+and never reads a signal.
 
 - **Transport:** Streamable HTTP, single `/mcp` endpoint, stateless. Serves MCP spec **2026-07-28** natively
   and every 2025-era client through the built-in legacy fallback (SDK v2 `createMcpHandler`, one factory
   for both eras). Same stack as the job-search server in `../mcp`.
-- **Auth:** your Jobo API key, sent by the MCP client as `Authorization: Bearer <key>`. No OAuth, no
-  sign-in. Five of the eight tools need no key at all.
-- **Cost:** every tool is free. None calls a billed endpoint, and a test fails if one ever does.
+- **Auth:** sign in with your Jobo account (OAuth 2.1), which runs every tool. A Jobo API key sent as
+  `Authorization: Bearer <key>` runs the three `find_` lookups only. Five tools need neither.
+- **Cost:** the tools are free, with one exception: each new company `request_new_companies` gets added costs a
+  fee, after the user accepted the total. No tool calls an endpoint that bills for jobs or signals, and a
+  test fails if one ever does.
 
 ## Which Jobo MCP server is this?
 
@@ -21,7 +24,7 @@ There are three, split by who is asking:
 | --- | --- | --- |
 | Job search, `jobs-mcp.jobo.world` (`../mcp`) | An assistant answering a job seeker: `search`, `fetch`, `search_jobs`. | OAuth sign-in |
 | Analytics, `mcp.jobo.world` | SQL over the analytics data. | OAuth sign-in |
-| **Developer (this one)** | A coding agent writing an integration against the REST API. | API key header |
+| **Developer (this one)** | A coding agent writing an integration against the REST API, or filling its user's feeds. | OAuth sign-in, or an API key for the lookups |
 
 The job-search server keeps its own `find_companies`, `find_filter_values` and `list_filters`, because an
 assistant needs them while it searches. The same lookups are here for a different reader: this server's
@@ -30,89 +33,126 @@ meant to be written into code.
 
 ## Setup
 
-Create a key at [enterprise.jobo.world/api-keys](https://enterprise.jobo.world/api-keys) and put it in the
-`JOBO_API_KEY` environment variable (the variable `jobo-cli` reads too). The snippets below take it from
-there, so the key itself never lands in a file you might commit.
-
-The hosted server runs at `https://dev-mcp.jobo.world/mcp` (live since 2026-11-22). To run your own copy
-instead, see [Self-hosting](#self-hosting) and use `http://localhost:3003/mcp`, or
+The hosted server runs at `https://dev-mcp.jobo.world/mcp`. Add it, sign in once in the browser, and every
+tool works. To run your own copy instead, see [Self-hosting](#self-hosting), or
 [Local mode](#local-mode-stdio) for a client that starts the server itself. Every coding agent and IDE
 with a Jobo guide has its exact setup at `jobo.world/integrations/<client>`, or from `jobo mcp <client>`.
 
 ### Claude Code
 
 ```bash
-claude mcp add --transport http jobo-developer https://dev-mcp.jobo.world/mcp \
-  --header "Authorization: Bearer $JOBO_API_KEY"
+claude mcp add --transport http jobo-developer https://dev-mcp.jobo.world/mcp
+claude mcp login jobo-developer
 ```
 
-Your shell expands `$JOBO_API_KEY`, and Claude Code stores the header with the server. Add `--scope user`
-for every project. To share the server with a team, commit a `.mcp.json` that reads the variable instead:
+Add `--scope user` to the first command for every project. In a session, `/mcp` shows the server and starts
+the same sign-in. To share the server with a team, commit a `.mcp.json`; each person signs in on their own
+account:
 
 ```json
 {
   "mcpServers": {
     "jobo-developer": {
       "type": "http",
-      "url": "https://dev-mcp.jobo.world/mcp",
-      "headers": {
-        "Authorization": "Bearer ${JOBO_API_KEY}"
-      }
+      "url": "https://dev-mcp.jobo.world/mcp"
     }
   }
 }
 ```
 
-Run `/mcp` in a session to check the server is connected.
+### Codex
 
-### Cursor
-
-`.cursor/mcp.json` in the project, or `~/.cursor/mcp.json` for every project:
-
-```json
-{
-  "mcpServers": {
-    "jobo-developer": {
-      "url": "https://dev-mcp.jobo.world/mcp",
-      "headers": {
-        "Authorization": "Bearer ${env:JOBO_API_KEY}"
-      }
-    }
-  }
-}
+```bash
+codex mcp add jobo-developer --url https://dev-mcp.jobo.world/mcp
 ```
+
+Codex opens the sign-in when it adds the server. If it does not, run `codex mcp login jobo-developer`.
 
 ### Any other client
 
-Point it at `https://dev-mcp.jobo.world/mcp` over Streamable HTTP and set one static header,
-`Authorization: Bearer <key>`. `X-Api-Key: <key>`, the header the REST API itself takes, works too.
+Point it at `https://dev-mcp.jobo.world/mcp` over Streamable HTTP and sign in when it asks.
 
-### Without a key
+### With an API key
 
-Leave the header out and the server still connects. `list_filters`, `describe_search_filters`,
-`build_search_request`, `describe_signal_filters` and `build_signals_request` work as they are; the three
-`find_` tools answer with a tool error that shows the header to add and where to create a key.
+For a client that cannot sign in, or a setup that already sends a key: create one at
+[enterprise.jobo.world/api-keys](https://enterprise.jobo.world/api-keys), put it in the `JOBO_API_KEY`
+environment variable, and send it as one static header, `Authorization: Bearer <key>`. (`X-Api-Key: <key>`,
+the header the REST API itself takes, works too.)
+
+```bash
+claude mcp add --transport http jobo-developer https://dev-mcp.jobo.world/mcp \
+  --header "Authorization: Bearer $JOBO_API_KEY"
+```
+
+The key runs the three `find_` tools. The company and saved-feed tools answer it with the steps to sign in:
+they change the account, and their permissions are ones its owner approves on the consent screen.
 
 If a lookup says the value it received "is not a Jobo API key", the client most likely sent the
 placeholder as text: check that `JOBO_API_KEY` is set in the environment the client starts from.
 
+### Things to ask for
+
+> Match the companies in companies.csv with Jobo and add the ones you find to my Managed Feed. Show me what
+> the rest would cost before you request them.
+
+> Make a Jobo feed of remote nursing jobs in Germany, without staffing agencies. Show me how many live jobs
+> it has before you save it.
+
 ## Tools
 
-All eight are read-only.
+### Lookups and request builders
 
-| Tool | Key | What it returns |
+All read-only. Connecting to the hosted server takes a sign-in or an API key; "nothing" below means the tool itself
+uses neither, so it also runs in [local mode](#local-mode-stdio) without a key.
+
+| Tool | Needs | What it returns |
 | --- | --- | --- |
-| `find_companies` | needed | Company name or domain prefix → each company's ids, domain, HQ country and live job count. |
-| `find_filter_values` | needed | Values of one open-vocabulary filter (`sources`, `skills`, `industries`, `company_categories`, `job_categories`, `job_subcategories`, `occupations`) with live job counts. For `occupations`, a role name finds the occupation id. |
-| `find_locations` | needed | How a place name resolves: the labels the job index stores, the string the search `location` filter takes, and the object the feed's `locations` takes. |
-| `list_filters` | no | The fixed vocabularies: work models, employment types, experience levels, company categories, languages, sort orders, description formats, `include_fields`, and the feed's company size and revenue bands. |
-| `describe_search_filters` | no | The whole job-search filter contract: each filter's name, type, accepted values or lookup tool, `exclude_` twin, where it goes in the `POST /api/jobs/search` body (with an example), and its `jobo` CLI flag. |
-| `build_search_request` | no | A set of filters, checked against the contract → the exact request (method, URL, headers, JSON body), a `curl` command, a PowerShell command and a `jobo` CLI command. **It does not send the request.** |
-| `describe_signal_filters` | no | The Hiring Signals contract for `GET /api/signals` and `GET /api/companies/{id}/signals`: each filter's type, values or range and what it matches, which filters the per-company endpoint takes, the focus-filter rule, paging, what a read costs, and how to poll for new signals. |
-| `build_signals_request` | no | A set of signals filters, checked against that contract → the `GET` request (URL with its query string, headers), a `curl` command, a PowerShell command and a `jobo signals` command. **It does not send the request.** |
+| `find_companies` | sign-in or key | Company name or domain prefix → each company's ids, domain, HQ country and live job count. |
+| `find_filter_values` | sign-in or key | Values of one open-vocabulary filter (`sources`, `skills`, `industries`, `company_categories`, `job_categories`, `job_subcategories`, `occupations`) with live job counts. For `occupations`, a role name finds the occupation id. |
+| `find_locations` | sign-in or key | How a place name resolves: the labels the job index stores, the string the search `location` filter takes, and the object the feed's `locations` takes. |
+| `list_filters` | nothing | The fixed vocabularies: work models, employment types, experience levels, company categories, languages, sort orders, description formats, `include_fields`, and the feed's company size and revenue bands. |
+| `describe_search_filters` | nothing | The whole job-search filter contract: each filter's name, type, accepted values or lookup tool, `exclude_` twin, where it goes in the `POST /api/jobs/search` body (with an example), and its `jobo` CLI flag. |
+| `build_search_request` | nothing | A set of filters, checked against the contract → the exact request (method, URL, headers, JSON body), a `curl` command, a PowerShell command and a `jobo` CLI command. **It does not send the request.** |
+| `describe_signal_filters` | nothing | The Hiring Signals contract for `GET /api/signals` and `GET /api/companies/{id}/signals`: each filter's type, values or range and what it matches, which filters the per-company endpoint takes, the focus-filter rule, paging, what a read costs, and how to poll for new signals. |
+| `build_signals_request` | nothing | A set of signals filters, checked against that contract → the `GET` request (URL with its query string, headers), a `curl` command, a PowerShell command and a `jobo signals` command. **It does not send the request.** |
 
 A sandbox key (`jbe_test_…`) cannot use the lookups: the sandbox serves job search and lookups by id only.
 It cannot read signals either.
+
+### The Managed Feed's companies
+
+Sign-in only, permission `managed:write`.
+
+| Tool | Changes | What it does |
+| --- | --- | --- |
+| `match_companies` | nothing | Up to 100 companies, by website or careers page → one status each: `matched`, `already_added`, `already_requested`, `choose`, `not_found`, `needs_website`, `duplicate` or `invalid`, and the most the rest can cost. A name alone never matches. |
+| `add_companies` | the Managed Feed | Adds companies the catalog has, by the ids `match_companies` returned. Free. One unknown id refuses the call; adding a company twice changes nothing. |
+| `request_new_companies` | the Managed Feed, **paid** | Up to 50 companies the catalog does not have. `accepted_max_cost_credits` has to be exactly the number of companies times the fee, or the call is refused. Charged per company added after review. |
+| `check_company_requests` | nothing | The latest requests, or one with every company in it: `looking`, `in_review`, `added` or `not_added`, with the reason. |
+
+### Saved feeds
+
+Sign-in only, permission `feeds:write`. These are the feeds of the account's Feed Builder.
+
+| Tool | Changes | What it does |
+| --- | --- | --- |
+| `list_feeds`, `get_feed` | nothing | The account's feeds, or one with its conditions, excluded companies, revision and the outbound feeds that deliver it. |
+| `preview_feed` | nothing | Live jobs a feed holds, with a few of them: for conditions not saved yet, or for a saved feed. |
+| `create_feed` | adds a feed | Name, base (`all` or `managed`), conditions, excluded companies. |
+| `update_feed` | a feed | Only what is sent changes; `conditions` replaces the whole list. Takes the `revision` read, so a change made elsewhere in between is not overwritten. |
+| `delete_feed` | removes a feed | Takes the id, the revision and the exact name. No undo. |
+
+A condition is `{field, op, values}` (`locations` for `job.location`). The fields, their operators and where
+their values come from are in the tools' input schema, generated from `src/feeds.ts`. The API checks every
+value against what live jobs have and refuses one that none has, with the closest ones that exist.
+
+When an outbound feed delivers a feed, changing its jobs makes that outbound feed send everything again and
+bills the jobs new to the account. `update_feed` is refused with that explanation until `accept_resend` is
+sent, and `delete_feed` is refused altogether. `delete_feed` and `request_new_companies` also carry
+`anthropic/requiresUserInteraction`, which makes Claude Code ask before every call.
+
+A call that changes the account is sent once and never retried. If its answer is lost, the error says it may
+have gone through and which tool shows whether it did.
 
 ### Occupations by name
 
@@ -203,7 +243,8 @@ when the copy drifts from `../contracts/signals.json`.
 
 ## What costs money
 
-Nothing on this server. In the API it describes:
+On this server, only `request_new_companies`: the fee `match_companies` reports, for each company that is added after
+review. In the API it describes:
 
 | Call | Cost |
 | --- | --- |
@@ -220,31 +261,47 @@ or `build_signals_request` returns unless the user wants it run.
 
 ### The billed-endpoint guard
 
-A tool here cannot name an upstream path. It names one of four entries in `FREE_ENDPOINTS`
-(`src/upstream.ts`), declared per tool in `TOOL_CATALOG` (`src/server.ts`):
+A tool here cannot name an upstream path. It names an entry in `ENDPOINTS` (`src/upstream.ts`), declared per
+tool in `TOOL_CATALOG` (`src/server.ts`). A signed-in call goes to the API's `/api/mcp/…` routes with the user's token;
+a lookup on an API key goes to the free route a key may call:
 
-| Tool | Upstream |
-| --- | --- |
-| `find_companies` | `GET /api/connectors/companies/suggest` |
-| `find_filter_values` | `GET /api/connectors/filter-options/{facet}`, and `GET /api/occupations` for an occupation name |
-| `find_locations` | `GET /api/connectors/locations/suggest` |
+| Tool | Signed in | With an API key |
+| --- | --- | --- |
+| `find_companies` | `GET /api/mcp/companies/suggest` | `GET /api/connectors/companies/suggest` |
+| `find_filter_values` | `GET /api/mcp/filter-options/{facet}`, `GET /api/mcp/occupations` | `GET /api/connectors/filter-options/{facet}`, `GET /api/occupations` |
+| `find_locations` | `GET /api/mcp/locations/suggest` | `GET /api/connectors/locations/suggest` |
+| The company tools | `/api/mcp/managed-companies…` | none |
+| The saved-feed tools | `/api/mcp/feeds…` | none |
 
-Three checks keep it that way: `upstream.test.ts` fails if `FREE_ENDPOINTS` holds a search, feed,
-geocode or signals path; `server.test.ts` calls every tool in `tools/list` against a stub API and fails if any
-request is billed, is not a `GET`, or goes somewhere the tool did not declare (and fails if a new tool is
-not in that test); and `callApi` refuses a billed path at run time.
+Three checks keep it that way: `upstream.test.ts` fails if `ENDPOINTS` holds a search, job feed, geocode or
+signals path; `server.test.ts` calls every tool in `tools/list` against a stub API and fails if any request is
+billed, or uses a method or path the tool did not declare (and fails if a new tool is not in that test); and
+`callApi` refuses a billed path at run time.
 
 ## Auth model
 
-There is no gate on `/mcp`. The handshake, `tools/list` and the five contract tools are the same for
-every caller and touch no upstream, so they are answered without a key.
+Connecting takes a sign-in or an API key. A handshake (`initialize`, `server/discover`) with neither is refused with
+an HTTP `401` and a `WWW-Authenticate` challenge, and so is a tool that needs a credential, before the MCP layer sees
+the call: that is what makes a client open its sign-in. The handshake matters most. Claude, for one, decides how a
+connector signs in from the answer to it: a server that answers openly is saved as needing no sign-in, and changing
+that means removing the connector and adding it again.
 
-A lookup that needs the key and gets none returns a tool error, not an HTTP `401`: a `401` makes an MCP
-client start an OAuth flow, and this server has none. For the same reason it serves no
-`/.well-known/oauth-protected-resource`.
+`tools/list` and the five contract tools are the same for every caller and touch no upstream, so a stateless call
+that skips the handshake is answered without a credential. Jobo's website assistant reads the tool list that way.
+
+The challenge names `/.well-known/oauth-protected-resource` and asks for all three permissions at once
+(`jobs:read`, `managed:write`, `feeds:write`), so there is one consent screen. An expired token gets the same `401`. A token without the
+permission a tool needs gets a `403` with `insufficient_scope`.
+
+The sign-in server is Jobo's portal (`OAUTH_AUTH_SERVER_URL`). This server forwards the token and does not verify
+it: it reads the expiry and the permissions only to answer sooner, and the API's own check is the one that
+grants anything. Every account route works on the user the token names, and no request can name another.
+
+An API key on a company or saved-feed tool gets a tool error with the sign-in steps, not a `401`, and is not
+forwarded.
 
 The key is read from each request, forwarded to the Jobo API as `X-Api-Key`, and never stored, logged or
-echoed. Validation is the API's: this server only checks the key's shape first (the check every Jobo
+echoed. The same holds for a token, sent on as `Authorization: Bearer`. Validation is the API's: this server only checks the key's shape first (the check every Jobo
 connector runs), so a mistyped key or an unexpanded `${JOBO_API_KEY}` fails with an explanation and never
 leaves.
 
@@ -252,15 +309,13 @@ The hosted server reaches the API from inside the cluster, and the API blocks an
 after 60 refused keys in five minutes. So that one client looping on a bad key cannot block everyone's
 lookups:
 
-- A key the API refuses is answered from memory for a minute, with the API's own words and without a
-  request. Only a SHA-256 hash of the key is kept, in memory, bounded in size (`src/rejected-keys.ts`).
+- A key or token the API refuses is answered from memory for a minute, without a request. Only a SHA-256
+  hash of it is kept, in memory, bounded in size (`src/rejected-keys.ts`).
 - Each lookup carries the caller's address as `X-Forwarded-For`: the chain the edge proxy sent, whose last
   entry is the address the proxy saw, or the socket's address when nothing is in front. The API takes the
   last entry as the client.
 
-Which key a lookup runs on is decided by one function, `resolveApiKey` in `src/auth.ts`. Making the live
-lookups keyless later means returning a key the server holds when the caller sent none, in that function.
-Those calls would then share one key's rate limit, so that change needs a per-client limit in front of it.
+What a call runs on is decided by one function, `resolveCaller` in `src/auth.ts`.
 
 ## Discovery
 
@@ -268,8 +323,10 @@ Those calls would then share one key's rate limit, so that change needs a per-cl
   ([SEP-2127](https://modelcontextprotocol.io/seps/2127-mcp-server-cards)): name, title, version,
   description, icons, the endpoint URL and the protocol versions it answers. Static, CORS-open, cacheable.
 - `GET /.well-known/ai-catalog.json`: points at the card, for a client that knows only the host.
-- `server/discover`, `initialize` and `tools/list` on `/mcp`, with no key. Each tool carries
-  `"world.jobo/api-key": "required" | "not-needed"` in its `_meta`.
+- `tools/list` on `/mcp`, with no key. Each tool carries
+  `"world.jobo/api-key": "required" | "not-needed" | "not-accepted"` in its `_meta`, and `securitySchemes` with the
+  permission it needs.
+- `GET /.well-known/oauth-protected-resource`: where to sign in and for which permissions.
 
 The card is built from the same constants as `server/discover`, and a test fails when it drifts from
 `server.json` or `package.json`.
@@ -280,14 +337,16 @@ The card is built from the same constants as `server/discover`, and a test fails
 npx jobo-developer-mcp
 ```
 
-Starts the server on `$PORT` (default `3003`); point your client at `http://localhost:3003/mcp`, with the
-same `Authorization: Bearer <key>` header. From a checkout, `npm ci && npm run build && npm start` does the
+Starts the server on `$PORT` (default `3003`); point your client at `http://localhost:3003/mcp`. Set
+`MCP_PUBLIC_URL` to the address the client uses, or it will refuse the sign-in; an API-key header needs no such
+setting. From a checkout, `npm ci && npm run build && npm start` does the
 same, and a `Dockerfile` is included.
 
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `JOBO_API_URL` | `https://connect.jobo.world` | Where the lookups go. |
-| `MCP_PUBLIC_URL` | `https://dev-mcp.jobo.world` | The public base URL, used in the Server Card and in the setup snippet the missing-key error prints. |
+| `MCP_PUBLIC_URL` | `https://dev-mcp.jobo.world` | The public base URL: the resource a client signs in for, the Server Card, and the setup steps the errors print. |
+| `OAUTH_AUTH_SERVER_URL` | `https://enterprise.jobo.world` | Where a client is sent to sign in. |
 | `PORT` | `3003` | The job-search server uses 3002, the analytics server 3001. |
 
 The requests `build_search_request` and `build_signals_request` write always point at the public API (`https://connect.jobo.world`),
@@ -296,8 +355,9 @@ whatever `JOBO_API_URL` is, since that may be an internal address.
 ## Local mode: stdio
 
 For a client that starts its MCP servers as child processes, and for directories that build a server and
-inspect it. `--stdio` serves the same eight tools over stdin and stdout; nothing listens on a port. 0.2.0 is
-the first version with it.
+inspect it. `--stdio` lists the same tools over stdin and stdout; nothing listens on a port. 0.2.0 is the first
+version with it. There is no sign-in over stdio, so the company and saved-feed tools answer with how to use the
+hosted server.
 
 ```json
 {
@@ -347,10 +407,13 @@ a stub of the Jobo API, and refuses to start if the upstream is anything but tha
 
 | File | What it holds |
 | --- | --- |
-| `src/index.ts` | The HTTP app: `/mcp`, the Server Card, the AI Catalog, `/health`. |
-| `src/server.ts` | The eight tools, `TOOL_CATALOG`, the server instructions. |
-| `src/auth.ts` | The API-key seam: reading the header, `resolveApiKey`, the missing-key text. |
-| `src/upstream.ts` | `FREE_ENDPOINTS`, the billed-path list, the one function that calls the API. |
+| `src/index.ts` | The HTTP app: `/mcp` and its sign-in gate, the protected-resource metadata, the Server Card, the AI Catalog, `/health`. |
+| `src/server.ts` | The tools, `TOOL_CATALOG`, the server instructions. |
+| `src/auth.ts` | Who a call is made as: reading the header, `resolveCaller`, the permissions, the setup steps. |
+| `src/companies.ts` | The company tools' output as text. |
+| `src/feeds.ts` | The saved-feed fields, inputs and output as text. |
+| `src/errors.ts` | What a refusal from the API tells the agent to do next. |
+| `src/upstream.ts` | `ENDPOINTS`, the billed-path list, the one function that calls the API. |
 | `src/contract.ts` | The filter contract read for a developer: descriptions, body fields, fixed vocabularies. |
 | `src/request.ts` | `build_search_request`: validation, the body, `curl` and the CLI command. |
 | `src/signals-contract.ts` | The Hiring Signals contract: a copy of core's filter list and type labels, and the rules in words. |

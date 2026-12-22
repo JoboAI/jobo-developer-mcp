@@ -1,20 +1,18 @@
 /**
- * The API-key seam.
+ * Who a tool call is made as.
  *
- * This server has no sign-in of its own. A developer puts their Jobo API key in
- * the MCP client's config as a header, and a tool that calls the Jobo API
- * forwards it. Tools that answer from the shared filter contract never look at
- * it, so they work with no key at all.
+ * Two ways in, on one header. A signed-in user's client sends an OAuth access
+ * token, which runs every tool. A developer's own setup may send a Jobo API key
+ * instead, which runs the lookups and nothing on the account: its companies and
+ * its saved feeds each need a permission their owner approved on the consent
+ * screen, and a key pasted into a config file never went through one. Tools that
+ * answer from the shared filter contract look at neither.
  *
- * `resolveApiKey` is the one function that decides which key a live lookup runs
- * on. Today that is the caller's key, or a refusal. Making live lookups keyless
- * later is a change to that function alone: return a key this server holds when
- * the caller sent none. Those calls would then share one key's rate limit, so
- * that change wants a per-client limit in front of it.
+ * `resolveCaller` is the one function that decides what a call runs on.
  *
- * In local mode (`--stdio`) there is no HTTP request and so no header: an MCP
- * client starts the server as a child process, and the key is the
- * `JOBO_API_KEY` environment variable it set for that process. `callerApiKey`
+ * In local mode (`--stdio`) there is no HTTP request, no header and no sign-in:
+ * an MCP client starts the server as a child process, and the key is the
+ * `JOBO_API_KEY` environment variable it set for that process. `callerCredential`
  * is the one place that picks between the two.
  *
  * Pure and dependency-light so the rules can be unit-tested without a socket.
@@ -27,6 +25,18 @@ export const API_KEYS_URL = "https://enterprise.jobo.world/api-keys";
 
 /** The environment variable the setup snippets read the key from; `jobo-cli` reads the same one. */
 export const API_KEY_ENV = "JOBO_API_KEY";
+
+/** Matching, adding and requesting companies. The API refuses a token without it. */
+export const MANAGED_SCOPE = "managed:write";
+
+/** Reading, creating, changing and deleting the account's saved feeds. */
+export const FEEDS_SCOPE = "feeds:write";
+
+/** The lookups, as the job-search server names them: one sign-in covers both. */
+export const LOOKUP_SCOPE = "jobs:read";
+
+/** What a sign-in asks for. One consent screen, for every tool here. */
+export const SCOPES = [LOOKUP_SCOPE, MANAGED_SCOPE, FEEDS_SCOPE] as const;
 
 /** Local mode: MCP over stdin and stdout, started by the client as a child process. */
 export const STDIO = process.argv.includes("--stdio");
@@ -58,12 +68,58 @@ export function apiKeyFromHeaders(headers: { authorization?: HeaderValue; "x-api
   return first(headers["x-api-key"]);
 }
 
+/** Who the API is asked as. The two are sent in different headers, to different routes. */
+export type Credential = { kind: "apiKey"; key: string } | { kind: "oauth"; token: string };
+
 /**
- * What the caller supplied as its key, before any check: the request's header
- * over HTTP, the process environment in local mode.
+ * Whether a header value is an OAuth access token rather than an API key: a JWT,
+ * three or more dot-separated parts. An API key has no dot, and neither has the
+ * unexpanded `${JOBO_API_KEY}` that `resolveCaller` explains.
  */
-export function callerApiKey(headerKey: string | undefined, local: boolean = STDIO): string | undefined {
-  return local ? process.env[API_KEY_ENV] : headerKey;
+export function isAccessToken(value: string): boolean {
+  return /^[\w-]+(\.[\w-]*){2,4}$/.test(value);
+}
+
+/**
+ * What the caller supplied, before any check: the request's header over HTTP,
+ * the process environment in local mode.
+ */
+export function callerCredential(headerValue: string | undefined, local: boolean = STDIO): string | undefined {
+  return local ? process.env[API_KEY_ENV] : headerValue;
+}
+
+/** A claim of a JWT, read WITHOUT verifying it. Only the API's own check grants anything. */
+function claims(token: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8"));
+    return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** When a token expires, in seconds; null when it does not say, and the API decides. */
+export function tokenExpiry(token: string): number | null {
+  const exp = claims(token)?.exp;
+  return typeof exp === "number" ? exp : null;
+}
+
+/**
+ * Whether a token says what it was granted and `scope` is not in it. Unreadable
+ * is not a no: the token then goes to the API, which decides.
+ */
+export function lacksScope(token: string, scope: string): boolean {
+  const granted = claims(token)?.scope;
+  if (typeof granted === "string") return !granted.split(" ").includes(scope);
+  return Array.isArray(granted) && !granted.includes(scope);
+}
+
+/** A tool that works on the account was called with an API key, or in local mode. */
+export class SignInRequiredError extends Error {
+  constructor() {
+    super("This tool needs a Jobo sign-in.");
+    this.name = "SignInRequiredError";
+  }
 }
 
 /** Why a live lookup could not get a key to run on. */
@@ -78,19 +134,47 @@ export class ApiKeyError extends Error {
 }
 
 /**
- * The key a live lookup runs on. Every tool that reaches the Jobo API gets its
- * key here and nowhere else.
+ * What a live call runs on. Every tool that reaches the Jobo API gets its
+ * credential here and nowhere else.
  *
- * The shape check is the one every Jobo connector runs before its first
+ * The key's shape check is the one every Jobo connector runs before its first
  * request (`isValidApiKeyFormat` from the shared contract). Here it also
  * catches the commonest config mistake: a `${JOBO_API_KEY}` placeholder the
  * client never expanded, which would otherwise come back as a bare 401.
  */
-export function resolveApiKey(callerKey: string | undefined): string {
-  const key = callerKey?.trim();
-  if (!key) throw new ApiKeyError("missing");
-  if (!isValidApiKeyFormat(key)) throw new ApiKeyError("malformed");
-  return key;
+export function resolveCaller(sent: string | undefined, signInOnly = false): Credential {
+  const value = sent?.trim();
+  if (value && !STDIO && isAccessToken(value)) return { kind: "oauth", token: value };
+  if (signInOnly) throw new SignInRequiredError();
+  if (!value) throw new ApiKeyError("missing");
+  if (!isValidApiKeyFormat(value)) throw new ApiKeyError("malformed");
+  return { kind: "apiKey", key: value };
+}
+
+/** How to sign in, for the clients this server is mostly used from. */
+export function signInHint(endpointUrl: string): string {
+  return [
+    "Claude Code:",
+    `  claude mcp add --transport http jobo-developer ${endpointUrl}`,
+    "  claude mcp login jobo-developer",
+    "Codex:",
+    `  codex mcp add jobo-developer --url ${endpointUrl}`,
+    "  codex mcp login jobo-developer",
+    "",
+    "The browser opens on Jobo's own sign-in page, and there is no key to copy.",
+  ].join("\n");
+}
+
+/** Tool-error text for a tool that only a signed-in user can run. */
+export function signInRequiredMessage(tool: string, endpointUrl: string, local: boolean = STDIO): string {
+  return [
+    `\`${tool}\` was not run: it works on your Jobo account, so it needs you to sign in. An API key cannot call it.`,
+    local
+      ? "This copy of the server runs locally and has no sign-in. Add the hosted server and sign in to it:"
+      : "Remove this server's entry (the one with the API key in its header), add it again without a key, and sign in:",
+    "",
+    signInHint(endpointUrl),
+  ].join("\n");
 }
 
 /** How to add the key: a header for the hosted server, an environment variable in local mode. */
@@ -104,11 +188,13 @@ export function setupHint(endpointUrl: string, local: boolean = STDIO): string {
     ].join("\n");
   }
   return [
-    "Add the key to this server's entry in your MCP client config as a header:",
+    "The easiest way is to sign in, with no key:",
+    "",
+    signInHint(endpointUrl),
+    "",
+    "Or add an API key to this server's entry in your MCP client config as a header. A key runs the lookups only:",
     `  Authorization: Bearer <your key>`,
     "",
-    "Claude Code:",
-    `  claude mcp add --transport http jobo-developer ${endpointUrl} --header "Authorization: Bearer $${API_KEY_ENV}"`,
     "Cursor (.cursor/mcp.json), inside the server's entry:",
     `  "headers": { "Authorization": "Bearer \${env:${API_KEY_ENV}}" }`,
     "",

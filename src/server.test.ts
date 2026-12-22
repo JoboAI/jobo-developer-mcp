@@ -6,7 +6,8 @@ import { after, before, beforeEach, describe, it } from "node:test";
 
 import { AI_CATALOG_MEDIA_TYPE, SERVER_CARD_MEDIA_TYPE, SERVER_CARD_SCHEMA } from "./discovery.js";
 import { rejectedKeys } from "./rejected-keys.js";
-import { FREE_ENDPOINTS, apiBaseUrl, isBilledPath, type FreeEndpoint } from "./upstream.js";
+import type { ToolEntry } from "./server.js";
+import { ENDPOINTS, apiBaseUrl, isBilledPath, type EndpointName } from "./upstream.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  The real app, on a real socket, in front of a stub of the Jobo API. No test
@@ -19,6 +20,14 @@ const REVOKED_KEY = `jbe_live_${"r".repeat(21)}_${"v".repeat(43)}`;
 const SANDBOX_KEY = `jbe_test_${"s".repeat(21)}_${"x".repeat(43)}`;
 const BEARER = { authorization: `Bearer ${KEY}` };
 
+/** Shaped like Jobo's access tokens. The stub, like this server, checks no signature. */
+const token = (claims: object): string =>
+  [{ alg: "RS256" }, claims].map((part) => Buffer.from(JSON.stringify(part)).toString("base64url")).join(".") + ".sig";
+const EVERY_SCOPE = "jobs:read managed:write feeds:write";
+const TOKEN = token({ sub: "user", scope: EVERY_SCOPE, exp: 4102444800 });
+const REFUSED_TOKEN = token({ sub: "gone", scope: EVERY_SCOPE, exp: 4102444800 });
+const SIGNED_IN = { authorization: `Bearer ${TOKEN}` };
+
 const MODERN = "2026-07-28";
 
 interface Seen {
@@ -26,7 +35,58 @@ interface Seen {
   path: string;
   pathname: string;
   headers: IncomingHttpHeaders;
+  body: any;
 }
+
+const COMPANY = "aaaaaaaa-0000-4000-8000-000000000001";
+const REQUEST = "bbbbbbbb-0000-4000-8000-000000000001";
+const FEED = "cccccccc-0000-4000-8000-000000000001";
+
+const lumen = { id: COMPANY, name: "Lumen", website: "lumen.example", job_board_url: "https://jobs.lumen.example", country: "DE", added: false };
+const request = {
+  id: REQUEST, status: "looking", reason: "Jobo is looking for the companies.", created_at: "2026-12-22T10:00:00Z", completed_at: null,
+  company_count: 1, looking_count: 1, in_review_count: 0, added_count: 0, not_added_count: 0, credits_charged: 0,
+};
+const REMOTE = { field: "job.work_model", op: "in", values: ["remote"] };
+const feed = {
+  feed: {
+    id: FEED, name: "Remote jobs", description: null, base: "all", condition_count: 1, excluded_company_count: 1, revision: 3,
+    outbound_feeds: ["Warehouse"], live_jobs: 1200, updated_at: "2026-12-22T10:00:00Z",
+  },
+  conditions: [REMOTE],
+  excluded_companies: [{ id: COMPANY, name: "Lumen", website: "lumen.example" }],
+};
+const preview = {
+  live_jobs: 1200, companies: 31, updated_in_last_month: 1900, top_sources: ["greenhouse"], top_countries: ["Germany"], top_industries: [],
+  sample_jobs: [{ title: "Engineer", company: "Lumen", location: "Berlin", date_posted: "2026-12-20T00:00:00Z" }],
+};
+
+/** What the API answers a signed-in user, by method and path. The lookups give what the API-key routes give. */
+const ACCOUNT_ROUTES: Record<string, unknown> = {
+  "GET /api/mcp/occupations": { occupations: [{ id: "esco:rn", name: "Registered Nurse", category: "Healthcare", subcategory: "Nursing" }] },
+  "POST /api/mcp/managed-companies/match": {
+    results: [
+      { row: 1, name: null, website: "lumen.example", careers_url: null, status: "matched", reason: "In the catalog", can_request: false, companies: [lumen] },
+      { row: 2, name: "Acme", website: "acme.example", careers_url: null, status: "not_found", reason: "Not in the catalog", can_request: true, companies: [] },
+    ],
+    counts: { matched: 1, not_found: 1 }, can_request_count: 1, new_company_fee_credits: 500, max_cost_credits: 500, max_cost_usd: 0.5, balance_credits: 200,
+  },
+  "POST /api/mcp/managed-companies": { added: [lumen], already_added: [] },
+  "POST /api/mcp/managed-companies/requests": { request, max_cost_credits: 500, max_cost_usd: 0.5 },
+  "GET /api/mcp/managed-companies/requests": { requests: [request] },
+  [`GET /api/mcp/managed-companies/requests/${REQUEST}`]: {
+    request,
+    companies: [{ input: "acme.example", status: "looking", reason: "Being looked up", company: null, credits_charged: 0 }],
+    next_after: 100,
+  },
+  "GET /api/mcp/feeds": { feeds: [feed.feed] },
+  "POST /api/mcp/feeds": feed,
+  "POST /api/mcp/feeds/preview": preview,
+  [`GET /api/mcp/feeds/${FEED}`]: feed,
+  [`GET /api/mcp/feeds/${FEED}/preview`]: { ...preview, live_jobs: 0, sample_jobs: [] },
+  [`PATCH /api/mcp/feeds/${FEED}`]: feed,
+  [`POST /api/mcp/feeds/${FEED}/delete`]: { id: FEED, name: "Remote jobs" },
+};
 
 const STUB_ROUTES: Record<string, unknown> = {
   "/api/connectors/companies/suggest": {
@@ -77,19 +137,31 @@ describe("the developer MCP server", () => {
   let base: string;
   let seen: Seen[] = [];
   let toolNames: string[] = [];
-  let catalog: Record<string, { needsKey: boolean; upstream: readonly FreeEndpoint[] }>;
+  let catalog: Record<string, ToolEntry>;
   let clearOccupationCache: () => void;
   /** Per-test answers that replace a route's usual one, by pathname. */
   const outages = new Map<string, { status: number; body: unknown }>();
 
   before(async () => {
-    upstream = createServer((req, res) => {
+    upstream = createServer(async (req, res) => {
       const url = new URL(req.url ?? "/", "http://stub");
-      seen.push({ method: req.method ?? "", path: req.url ?? "", pathname: url.pathname, headers: req.headers });
+      let sent = "";
+      for await (const chunk of req) sent += chunk;
+      seen.push({
+        method: req.method ?? "", path: req.url ?? "", pathname: url.pathname, headers: req.headers, body: sent ? JSON.parse(sent) : undefined,
+      });
       const send = (status: number, body: unknown) => {
         res.writeHead(status, { "content-type": "application/json" });
         res.end(JSON.stringify(body));
       };
+      if (url.pathname.startsWith("/api/mcp/")) {
+        if (req.headers.authorization !== `Bearer ${TOKEN}`) return send(401, {});
+        const failing = outages.get(url.pathname);
+        if (failing) return send(failing.status, failing.body);
+        const answer =
+          ACCOUNT_ROUTES[`${req.method} ${url.pathname}`] ?? STUB_ROUTES[url.pathname.replace("/api/mcp/", "/api/connectors/")];
+        return answer ? send(200, answer) : send(404, { title: "Not found" });
+      }
       const key = req.headers["x-api-key"];
       if (!key) return send(401, { error: "Missing X-Api-Key header" });
       const outage = outages.get(url.pathname);
@@ -144,6 +216,14 @@ describe("the developer MCP server", () => {
     }
     return JSON.parse(text);
   }
+
+  /** How a 2025-era client connects. */
+  const INITIALIZE = {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "dev-mcp-test", version: "0.0.0" } },
+  };
 
   /** A 2025-era request: no envelope, no protocol headers. */
   function legacy(body: unknown, headers: Record<string, string> = {}): Promise<Response> {
@@ -207,6 +287,12 @@ describe("the developer MCP server", () => {
     };
   }
 
+  /** A call refused before it reached a tool, as HTTP. */
+  async function refused(name: string, args: Record<string, unknown>, headers: Record<string, string> = {}) {
+    const res = await modern("tools/call", { name, arguments: args }, headers);
+    return { status: res.status, challenge: res.headers.get("www-authenticate") ?? "", body: (await res.json()) as { error?: string } };
+  }
+
   /** Arguments that exercise every upstream path of each tool. A tool missing here fails the guard below. */
   const CALLS: Record<string, Record<string, unknown>[]> = {
     find_companies: [{ q: "stripe" }, { q: "stripe.com", limit: 3 }],
@@ -222,13 +308,41 @@ describe("the developer MCP server", () => {
       { types: ["hiring_surge"], sort: "created_asc", created_after: "2026-11-24T13:53:55.837281Z", limit: 10 },
       { company_id: "6c1f0a9e-3b7d-4c55-8e21-5a4d9f0b7c33", sort: "created_asc", created_after: "2026-11-24T13:53:55.837281Z" },
     ],
+    match_companies: [{ companies: [{ website: "lumen.example" }, { name: "Acme", website: "acme.example" }] }],
+    add_companies: [{ company_ids: [COMPANY] }],
+    request_new_companies: [{ companies: [{ website: "acme.example" }], accepted_max_cost_credits: 500 }],
+    check_company_requests: [{}, { request_id: REQUEST }],
+    list_feeds: [{}],
+    get_feed: [{ feed_id: FEED }],
+    preview_feed: [{ base: "all", conditions: [REMOTE] }, { feed_id: FEED }],
+    create_feed: [{ name: "Remote jobs", base: "all", conditions: [REMOTE] }],
+    update_feed: [{ feed_id: FEED, revision: 3, name: "Remote" }],
+    delete_feed: [{ feed_id: FEED, revision: 3, name: "Remote jobs" }],
   };
 
   // ── Discovery ──────────────────────────────────────────────────────────────
 
-  describe("discovery, with no key", () => {
+  describe("discovery", () => {
+    // Claude and others fix how a server signs people in from the answer to this first request.
+    it("asks for a sign-in when a client connects with no credential, in both protocol eras", async () => {
+      for (const res of [await modern("server/discover"), await legacy(INITIALIZE)]) {
+        assert.equal(res.status, 401);
+        const challenge = res.headers.get("www-authenticate") ?? "";
+        assert.ok(challenge.includes('resource_metadata="https://dev-mcp.jobo.world/.well-known/oauth-protected-resource"'), challenge);
+        assert.ok(challenge.includes(`scope="${EVERY_SCOPE}"`), "one sign-in asks for every tool's permission");
+        assert.match(((await res.json()) as { error_description: string }).error_description, /Sign in to Jobo.*API key/);
+      }
+    });
+
+    it("lets a signed-in user and an API key connect", async () => {
+      for (const authorization of [`Bearer ${TOKEN}`, BEARER.authorization]) {
+        assert.equal((await modern("server/discover", {}, { authorization })).status, 200);
+        assert.equal((await legacy(INITIALIZE, { authorization })).status, 200);
+      }
+    });
+
     it("answers server/discover", async () => {
-      const res = await modern("server/discover");
+      const res = await modern("server/discover", {}, BEARER);
       assert.equal(res.status, 200);
       const { result } = await rpc(res);
       assert.ok(result.supportedVersions.includes(MODERN));
@@ -237,26 +351,43 @@ describe("the developer MCP server", () => {
       assert.equal(result._meta["io.modelcontextprotocol/serverInfo"].name, "jobo-developer");
     });
 
-    it("answers tools/list with the eight tools, each saying whether it needs the key", async () => {
+    it("answers a stateless tools/list with no credential: every tool, each saying what it runs on and what it changes", async () => {
       const res = await modern("tools/list");
       assert.equal(res.status, 200);
       const { result } = await rpc(res);
       assert.deepEqual(result.tools.map((tool: { name: string }) => tool.name).sort(), [
+        "add_companies",
         "build_search_request",
         "build_signals_request",
+        "check_company_requests",
+        "create_feed",
+        "delete_feed",
         "describe_search_filters",
         "describe_signal_filters",
         "find_companies",
         "find_filter_values",
         "find_locations",
+        "get_feed",
+        "list_feeds",
         "list_filters",
+        "match_companies",
+        "preview_feed",
+        "request_new_companies",
+        "update_feed",
       ]);
+      const that = (matches: (tool: any) => boolean) => result.tools.filter(matches).map((tool: { name: string }) => tool.name).sort();
       for (const tool of result.tools) {
+        const entry = catalog[tool.name]!;
         assert.equal(tool.inputSchema.type, "object", tool.name);
-        assert.equal(tool.annotations.readOnlyHint, true, `${tool.name} must be read-only`);
-        assert.equal(tool.annotations.destructiveHint, false, tool.name);
-        assert.equal(tool._meta["world.jobo/api-key"], catalog[tool.name]?.needsKey ? "required" : "not-needed", tool.name);
+        const key = { none: "not-needed", key: "required", "sign-in": "not-accepted" }[entry.access];
+        assert.equal(tool._meta["world.jobo/api-key"], key, tool.name);
+        const scheme = entry.access === "none" ? { type: "noauth" } : { type: "oauth2", scopes: [entry.access === "sign-in" ? entry.scope : "jobs:read"] };
+        assert.deepEqual(tool._meta.securitySchemes, [scheme], tool.name);
+        const writes = entry.upstream.some((endpoint) => "writes" in ENDPOINTS[endpoint]);
+        assert.equal(tool.annotations.readOnlyHint, !writes, `${tool.name}: read-only exactly when it changes nothing`);
       }
+      assert.deepEqual(that((tool) => tool.annotations.destructiveHint), ["delete_feed", "update_feed"]);
+      assert.deepEqual(that((tool) => tool._meta["anthropic/requiresUserInteraction"]), ["delete_feed", "request_new_companies"]);
       assert.equal(result.cacheScope, "public");
       assert.ok(result.ttlMs > 0);
     });
@@ -294,12 +425,7 @@ describe("the developer MCP server", () => {
     });
 
     it("answers the 2025-era handshake and tools/list, with instructions that say what is billed", async () => {
-      const init = await legacy({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "initialize",
-        params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "dev-mcp-test", version: "0.0.0" } },
-      });
+      const init = await legacy(INITIALIZE, BEARER);
       assert.equal(init.status, 200);
       const { result } = await rpc(init);
       assert.equal(result.serverInfo.name, "jobo-developer");
@@ -313,6 +439,9 @@ describe("the developer MCP server", () => {
         "ten times the price of a job",
         "a signal read again is billed again",
         "no tool here reads signals",
+        "A list the user gave you is not a yes to its price",
+        "there is no undo",
+        "`request_new_companies`, a fee for each company",
       ]) {
         assert.ok(result.instructions.includes(phrase), `instructions should mention: ${phrase}`);
       }
@@ -321,13 +450,21 @@ describe("the developer MCP server", () => {
 
       const list = await legacy({ jsonrpc: "2.0", id: 2, method: "tools/list" });
       assert.equal(list.status, 200);
-      assert.equal((await rpc(list)).result.tools.length, 8);
+      assert.equal((await rpc(list)).result.tools.length, 18);
     });
 
-    it("has no OAuth: no challenge anywhere, and no protected-resource metadata", async () => {
+    it("says where to sign in, on both paths a client looks, and is not itself the sign-in server", async () => {
       assert.equal((await fetch(`${base}/mcp`, { headers: { accept: "text/event-stream" } })).status, 405);
-      assert.equal((await fetch(`${base}/.well-known/oauth-protected-resource`)).status, 404);
-      assert.equal((await fetch(`${base}/.well-known/oauth-protected-resource/mcp`)).status, 404);
+      for (const path of ["", "/mcp"]) {
+        const res = await fetch(`${base}/.well-known/oauth-protected-resource${path}`);
+        assert.equal(res.status, 200);
+        assert.equal(res.headers.get("access-control-allow-origin"), "*");
+        const document = await res.json();
+        assert.equal(document.resource, "https://dev-mcp.jobo.world");
+        // With the slash: exactly as the sign-in server names itself, or a strict client stops.
+        assert.deepEqual(document.authorization_servers, ["https://enterprise.jobo.world/"]);
+        assert.deepEqual(document.scopes_supported, EVERY_SCOPE.split(" "));
+      }
       assert.equal((await fetch(`${base}/.well-known/oauth-authorization-server`)).status, 404);
     });
 
@@ -379,7 +516,7 @@ describe("the developer MCP server", () => {
       assert.equal(card.remotes[0].url, manifest.remotes[0].url);
 
       // A card should not contradict the live answer.
-      const { result } = await rpc(await modern("server/discover"));
+      const { result } = await rpc(await modern("server/discover", {}, BEARER));
       const info = result._meta["io.modelcontextprotocol/serverInfo"];
       assert.equal(card.version, info.version);
       assert.equal(card.title, info.title);
@@ -407,18 +544,18 @@ describe("the developer MCP server", () => {
       const [key] = local.environmentVariables;
       assert.equal(key.name, "JOBO_API_KEY");
       assert.equal(key.isSecret, true);
-      assert.equal(key.isRequired, false, "five of the eight tools work without it");
+      assert.equal(key.isRequired, false, "five tools work without it");
       // `npx jobo-developer-mcp` has to start the server.
       assert.deepEqual(pkg.bin, { [pkg.name]: "dist/index.js" });
       assert.ok(pkg.files.includes("dist"));
     });
 
-    it("declares the key as an optional secret header in the manifest, and nothing OAuth", () => {
+    it("declares the key as an optional secret header in the manifest: signing in needs none", () => {
       const [header] = manifest.remotes[0].headers;
       assert.equal(header.name, "Authorization");
       assert.equal(header.value, "Bearer {api_key}");
       assert.equal(header.isSecret, true);
-      assert.equal(header.isRequired, false, "five of the eight tools work without it");
+      assert.equal(header.isRequired, false, "a required header would stop a client from signing in");
     });
 
     it("serves the AI Catalog pointing at the card", async () => {
@@ -442,10 +579,12 @@ describe("the developer MCP server", () => {
   // ── The key seam ───────────────────────────────────────────────────────────
 
   describe("the API-key seam", () => {
-    const keyless = () => toolNames.filter((name) => !catalog[name]?.needsKey);
-    const keyed = () => toolNames.filter((name) => catalog[name]?.needsKey);
+    const keyless = () => toolNames.filter((name) => catalog[name]?.access === "none");
+    const keyed = () => toolNames.filter((name) => catalog[name]?.access === "key");
+    const account = () => toolNames.filter((name) => catalog[name]?.access === "sign-in");
 
-    it("splits the tools five without a key and three with one", () => {
+    it("splits the tools five without a key, three with one, and the rest for a signed-in user only", () => {
+      assert.equal(account().length, 10);
       assert.deepEqual(keyless().sort(), [
         "build_search_request",
         "build_signals_request",
@@ -476,27 +615,30 @@ describe("the developer MCP server", () => {
       assert.deepEqual(seen, []);
     });
 
-    it("refuses a keyed tool with no key: a tool error with the setup steps, not a 401", async () => {
-      for (const name of keyed()) {
-        const result = await call(name, CALLS[name]![0]!);
-        assert.equal(result.status, 200, `${name} must not answer 401: a client would start an OAuth flow`);
-        assert.equal(result.challenge, null, name);
-        assert.equal(result.isError, true, name);
-        assert.ok(result.text.includes(`\`${name}\` calls the Jobo API and needs your Jobo API key`), result.text);
-        assert.ok(result.text.includes("Authorization: Bearer <your key>"), name);
-        assert.ok(result.text.includes("claude mcp add --transport http jobo-developer https://dev-mcp.jobo.world/mcp --header"), name);
-        assert.ok(result.text.includes(".cursor/mcp.json"), name);
-        assert.match(result.text, /https:\/\/enterprise\.jobo\.world\/api-keys/, name);
+    // A client starts a sign-in from an HTTP 401 and its challenge, never from an error inside a 200.
+    it("refuses a tool that needs a credential with a 401 that says where to sign in, when there is none", async () => {
+      for (const name of [...keyed(), ...account()]) {
+        const { status, challenge, body } = await refused(name, CALLS[name]![0]!);
+        assert.equal(status, 401, name);
+        assert.equal(body.error, "invalid_request", name);
+        assert.ok(challenge.includes('resource_metadata="https://dev-mcp.jobo.world/.well-known/oauth-protected-resource"'), challenge);
+        assert.ok(challenge.includes(`scope="${EVERY_SCOPE}"`), "one sign-in asks for every tool's permission");
+        assert.equal(challenge.includes("API key"), keyed().includes(name), `${name}: a key is only offered where it works`);
       }
-      assert.deepEqual(seen, [], "a keyed tool reached the upstream API without a key");
+      const old = await legacy({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "find_companies", arguments: { q: "stripe" } } });
+      assert.equal(old.status, 401, "a 2025-era client is refused the same way");
+      assert.deepEqual(seen, [], "a call with no credential reached the upstream API");
     });
 
-    it("refuses a 2025-era client the same way", async () => {
-      const res = await legacy({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "find_companies", arguments: { q: "stripe" } } });
-      assert.equal(res.status, 200);
-      const { result } = await rpc(res);
-      assert.equal(result.isError, true);
-      assert.match(result.content[0].text, /https:\/\/enterprise\.jobo\.world\/api-keys/);
+    it("refuses an API key on the account tools, with the steps to sign in and no upstream call", async () => {
+      for (const name of account()) {
+        const result = await call(name, CALLS[name]![0]!, BEARER);
+        assert.equal(result.status, 200, name);
+        assert.equal(result.isError, true, name);
+        assert.ok(result.text.includes("An API key cannot call it"), result.text);
+        assert.ok(result.text.includes("codex mcp add jobo-developer --url https://dev-mcp.jobo.world/mcp"), result.text);
+        assert.ok(!result.text.includes(KEY), name);
+      }
       assert.deepEqual(seen, []);
     });
 
@@ -519,8 +661,8 @@ describe("the developer MCP server", () => {
 
     it("takes the key from each request, never from an earlier one", async () => {
       assert.equal((await call("find_companies", { q: "stripe" }, BEARER)).isError, false);
-      const next = await call("find_companies", { q: "stripe" });
-      assert.equal(next.isError, true, "a request without a key must not ride on the previous caller's");
+      const next = await refused("find_companies", { q: "stripe" });
+      assert.equal(next.status, 401, "a request without a key must not ride on the previous caller's");
       assert.equal(seen.length, 1);
     });
 
@@ -577,6 +719,205 @@ describe("the developer MCP server", () => {
       // No proxy in front: the socket's own address.
       await call("find_companies", { q: "stripe" }, BEARER);
       assert.match(String(seen[1]?.headers["x-forwarded-for"]), /^(127\.0\.0\.1|::1)$/);
+    });
+  });
+
+  // ── The sign-in ────────────────────────────────────────────────────────────
+
+  describe("the sign-in", () => {
+    it("runs the lookups on the MCP routes, with the token as a Bearer and never as a key", async () => {
+      for (const name of ["find_companies", "find_filter_values", "find_locations"]) {
+        for (const args of CALLS[name]!) {
+          const result = await call(name, args, SIGNED_IN);
+          assert.equal(result.isError, false, `${name}: ${result.text}`);
+          assert.ok(!result.text.includes(TOKEN) && !JSON.stringify(result.structured).includes(TOKEN));
+        }
+      }
+      for (const request of seen) {
+        assert.ok(request.pathname.startsWith("/api/mcp/"), request.pathname);
+        assert.equal(request.headers.authorization, `Bearer ${TOKEN}`);
+        assert.equal(request.headers["x-api-key"], undefined);
+      }
+    });
+
+    it("finds an occupation by name with the same answer an API key gets", async () => {
+      const args = { facet: "occupations", q: "nurse" };
+      const signedIn = await call("find_filter_values", args, SIGNED_IN);
+      assert.deepEqual(signedIn.structured, (await call("find_filter_values", args, BEARER)).structured);
+      assert.ok(seen.some((request) => request.path === "/api/mcp/occupations?q=nurse&limit=50"));
+    });
+
+    it("asks for a new sign-in when the token has expired", async () => {
+      const expired = { authorization: `Bearer ${token({ scope: EVERY_SCOPE, exp: 1000000000 })}` };
+      for (const name of ["find_companies", "list_feeds"]) {
+        const { status, challenge } = await refused(name, CALLS[name]![0]!, expired);
+        assert.equal(status, 401);
+        assert.ok(challenge.includes('error="invalid_token"'), challenge);
+      }
+      assert.deepEqual(seen, []);
+    });
+
+    it("asks for each tool's own permission, and names it", async () => {
+      const only = (scope: string) => ({ authorization: `Bearer ${token({ scope, exp: 4102444800 })}` });
+      const companies = await refused("add_companies", CALLS.add_companies![0]!, only("jobs:read feeds:write"));
+      const feeds = await refused("delete_feed", CALLS.delete_feed![0]!, only("jobs:read managed:write"));
+      for (const { status, challenge } of [companies, feeds]) {
+        assert.equal(status, 403);
+        assert.ok(challenge.includes('error="insufficient_scope"') && challenge.includes(`scope="${EVERY_SCOPE}"`), challenge);
+      }
+      assert.ok(companies.challenge.includes("manage your companies"));
+      assert.ok(feeds.challenge.includes("manage your saved feeds"));
+      assert.deepEqual(seen, []);
+    });
+
+    it("says to sign in again when the API refuses the token, then answers the next call with a 401", async () => {
+      const gone = { authorization: `Bearer ${REFUSED_TOKEN}` };
+      const first = await call("list_feeds", {}, gone);
+      assert.equal(first.isError, true);
+      assert.ok(first.text.includes("sign in to this server again"), first.text);
+      assert.equal((await refused("list_feeds", {}, gone)).status, 401);
+      assert.equal(seen.length, 1);
+    });
+  });
+
+  // ── The account's companies ────────────────────────────────────────────────
+
+  describe("the company tools", () => {
+    it("match_companies says what is free, what costs, how much, and to ask first", async () => {
+      const result = await call("match_companies", CALLS.match_companies![0]!, SIGNED_IN);
+      assert.deepEqual(seen[0]?.body, CALLS.match_companies![0]);
+      assert.ok(result.text.includes(`Lumen (lumen.example, DE, https://jobs.lumen.example) · id ${COMPANY}`), result.text);
+      assert.ok(result.text.includes("at most 500 credits (US$0.50)"), result.text);
+      assert.ok(result.text.includes("wait for their yes") && result.text.includes("`accepted_max_cost_credits: 500`"), result.text);
+      assert.ok(result.text.includes("The balance does not cover that total"), result.text);
+      assert.equal(result.structured.max_cost_credits, 500);
+    });
+
+    it("refuses a field it does not know, a row with nothing to go on, and a request by name", async () => {
+      for (const [name, args] of [
+        ["match_companies", { companies: [{ domain: "acme.com" }] }],
+        ["match_companies", { companies: [{}] }],
+        ["match_companies", { companies: [] }],
+        ["add_companies", { company_ids: ["acme.com"] }],
+        ["request_new_companies", { companies: [{ website: "acme.com", name: "Acme" }], accepted_max_cost_credits: 500 }],
+        ["request_new_companies", { companies: [{ website: "acme.com" }] }],
+      ] as const) {
+        assert.equal((await call(name, args, SIGNED_IN)).isError, true, JSON.stringify(args));
+      }
+      assert.deepEqual(seen, []);
+    });
+
+    it("request_new_companies sends the total the user accepted, once, even when the answer is lost", async () => {
+      const args = CALLS.request_new_companies![0]!;
+      const done = await call("request_new_companies", args, SIGNED_IN);
+      assert.deepEqual(seen[0]?.body, args);
+      assert.ok(done.text.includes("do not send this request again"), done.text);
+
+      seen = [];
+      outages.set("/api/mcp/managed-companies/requests", { status: 502, body: {} });
+      const lost = await call("request_new_companies", args, SIGNED_IN);
+      assert.equal(seen.length, 1, "a call that can cost money was sent again");
+      assert.ok(lost.text.includes("It may have gone through") && lost.text.includes("check_company_requests"), lost.text);
+    });
+
+    it("check_company_requests lists the requests, or reads one with its next page", async () => {
+      assert.ok((await call("check_company_requests", {}, SIGNED_IN)).text.includes(`Request ${REQUEST}: looking`));
+      const one = await call("check_company_requests", { request_id: REQUEST, after: 5 }, SIGNED_IN);
+      assert.equal(seen[1]?.path, `/api/mcp/managed-companies/requests/${REQUEST}?after=5`);
+      assert.ok(one.text.includes("- acme.example → looking") && one.text.includes("`after: 100`"), one.text);
+    });
+  });
+
+  // ── The account's saved feeds ──────────────────────────────────────────────
+
+  describe("the saved-feed tools", () => {
+    it("publish every field a condition takes, with its operators and where its values come from", async () => {
+      const { result } = await rpc(await modern("tools/list"));
+      for (const name of ["preview_feed", "create_feed", "update_feed"]) {
+        const { conditions } = result.tools.find((tool: { name: string }) => tool.name === name).inputSchema.properties;
+        for (const line of [
+          "- company.ats (in, not_in): look up with `find_filter_values`, facet `sources`",
+          "- company.size (in, gte, lte): 1-10, 11-50",
+          "- job.work_model (in, not_in): remote, hybrid, onsite",
+          "- job.location (in): takes `locations`",
+        ]) {
+          assert.ok(conditions.description.includes(line), `${name}: ${line}`);
+        }
+        assert.equal(conditions.items.additionalProperties, false);
+        assert.equal(conditions.items.properties.field.enum.length, 17);
+      }
+    });
+
+    it("list_feeds and get_feed say what a feed is, and who delivers it, but not its jobs", async () => {
+      const list = await call("list_feeds", {}, SIGNED_IN);
+      assert.ok(list.text.includes('- Remote jobs · All jobs, 1 condition, 1 company excluded · 1,200 live jobs at its last preview'), list.text);
+      assert.ok(list.text.includes('delivered by the outbound feed "Warehouse"') && list.text.includes(`id ${FEED}`), list.text);
+      const one = await call("get_feed", { feed_id: FEED }, SIGNED_IN);
+      assert.ok(one.text.includes(`- ${JSON.stringify(REMOTE)}`), "the conditions are printed as update_feed takes them");
+      assert.ok(one.text.includes("with revision 3") && one.text.includes("billed"), one.text);
+    });
+
+    it("preview_feed takes conditions or a saved feed, and says so when nothing fits", async () => {
+      const tried = await call("preview_feed", { base: "all", conditions: [REMOTE] }, SIGNED_IN);
+      assert.deepEqual(seen[0]?.body, { base: "all", conditions: [REMOTE] });
+      assert.ok(tried.text.startsWith("1,200 live jobs at 31 companies."), tried.text);
+      assert.ok(tried.text.includes("- Engineer · Lumen · Berlin · posted 2026-12-20"), tried.text);
+      const saved = await call("preview_feed", { feed_id: FEED }, SIGNED_IN);
+      assert.equal(seen[1]?.method, "GET");
+      assert.ok(saved.text.startsWith("No live job fits"), saved.text);
+    });
+
+    it("refuse half a preview, a condition with a wrong name, and an id that is not one", async () => {
+      for (const [name, args] of [
+        ["preview_feed", {}],
+        ["preview_feed", { base: "all" }],
+        ["preview_feed", { feed_id: FEED, base: "all" }],
+        ["create_feed", { name: "x", base: "all" }],
+        ["create_feed", { name: "x", base: "all", conditions: [{ field: "job.salary", op: "gte", values: ["1"] }] }],
+        ["create_feed", { name: "x", base: "all", conditions: [{ field: "job.work_model", op: "in", value: ["remote"] }] }],
+        ["create_feed", { name: "x", base: "all", conditions: [{ field: "job.location", op: "in", locations: [{ city: "Berlin" }] }] }],
+        ["update_feed", { feed_id: FEED, name: "x" }],
+        ["delete_feed", { feed_id: FEED, revision: 3 }],
+        ["get_feed", { feed_id: "Remote jobs" }],
+      ] as const) {
+        assert.equal((await call(name, args, SIGNED_IN)).isError, true, `${name} ${JSON.stringify(args)}`);
+      }
+      assert.deepEqual(seen, []);
+    });
+
+    it("create_feed saves once and says how the jobs are read and billed", async () => {
+      const args = CALLS.create_feed![0]!;
+      const result = await call("create_feed", args, SIGNED_IN);
+      assert.deepEqual(seen.map((request) => [request.method, request.body]), [["POST", args]]);
+      assert.ok(result.text.includes(`POST /api/jobs/feed/${FEED}`) && result.text.includes("is billed"), result.text);
+
+      seen = [];
+      outages.set("/api/mcp/feeds", { status: 503, body: {} });
+      const lost = await call("create_feed", args, SIGNED_IN);
+      assert.equal(seen.length, 1, "a second try could make a second feed");
+      assert.ok(lost.text.includes("It may have gone through") && lost.text.includes("`list_feeds`"), lost.text);
+    });
+
+    it("update_feed sends only what changes, and passes on the question a re-send raises", async () => {
+      await call("update_feed", { feed_id: FEED, revision: 3, conditions: [REMOTE] }, SIGNED_IN);
+      assert.equal(seen[0]?.method, "PATCH");
+      assert.deepEqual(seen[0]?.body, { revision: 3, conditions: [REMOTE] });
+
+      outages.set(`/api/mcp/feeds/${FEED}`, {
+        status: 409,
+        body: { code: "resend_not_accepted", detail: "Nothing was changed: the outbound feed 'Warehouse' delivers this feed." },
+      });
+      const asked = await call("update_feed", { feed_id: FEED, revision: 3, conditions: [REMOTE] }, SIGNED_IN);
+      assert.equal(asked.isError, true);
+      assert.ok(asked.text.includes("'Warehouse'") && asked.text.includes("wait for their yes"), asked.text);
+    });
+
+    it("delete_feed sends the name and the revision with the id", async () => {
+      const result = await call("delete_feed", CALLS.delete_feed![0]!, SIGNED_IN);
+      assert.deepEqual(seen.map((request) => [request.method, request.path, request.body]), [
+        ["POST", `/api/mcp/feeds/${FEED}/delete`, { revision: 3, name: "Remote jobs" }],
+      ]);
+      assert.ok(result.text.includes('Deleted the saved feed "Remote jobs"') && result.text.includes("404"), result.text);
     });
   });
 
@@ -660,10 +1001,7 @@ describe("the developer MCP server", () => {
       assert.equal((await call("find_filter_values", { facet: "occupations", q: "nurse" }, BEARER)).isError, false);
       seen = [];
 
-      const none = await call("find_filter_values", { facet: "occupations", q: "nurse" });
-      assert.equal(none.isError, true);
-      assert.ok(none.text.includes("needs your Jobo API key"), none.text);
-      assert.equal(none.structured, undefined);
+      assert.equal((await refused("find_filter_values", { facet: "occupations", q: "nurse" })).status, 401);
       assert.deepEqual(seen, [], "a lookup with no key reached the upstream API");
 
       const revoked = await call("find_filter_values", { facet: "occupations", q: "nurse" }, { authorization: `Bearer ${REVOKED_KEY}` });
@@ -859,13 +1197,17 @@ describe("the developer MCP server", () => {
   // tool is called. `upstream.test.ts` covers the endpoint list itself.
 
   describe("the billed-endpoint guard", () => {
-    it("declares only free endpoints, and an endpoint for every keyed tool", () => {
+    const routes = (endpoint: EndpointName): string[] => {
+      const entry: { path: string; keyPath?: string } = ENDPOINTS[endpoint];
+      return [entry.path, ...(entry.keyPath ? [entry.keyPath] : [])];
+    };
+    const pattern = (template: string) => new RegExp(`^${template.replace("{facet}", "[a-z_]+").replace("{id}", "[0-9a-f-]{36}")}$`);
+
+    it("declares only free endpoints, and none for a tool that runs on nothing", () => {
       assert.deepEqual(Object.keys(catalog).sort(), [...toolNames].sort(), "TOOL_CATALOG and tools/list name different tools");
       for (const [name, entry] of Object.entries(catalog)) {
-        assert.equal(entry.upstream.length > 0, entry.needsKey, `${name}: a tool needs the key exactly when it calls upstream`);
-        for (const endpoint of entry.upstream) {
-          const template = FREE_ENDPOINTS[endpoint];
-          assert.ok(template, `${name} declares an endpoint that does not exist: ${endpoint}`);
+        assert.equal(entry.upstream.length > 0, entry.access !== "none", `${name}: a tool needs a credential exactly when it calls upstream`);
+        for (const template of entry.upstream.flatMap(routes)) {
           assert.equal(isBilledPath(template), false, `${name} declares a billed endpoint: ${template}`);
         }
       }
@@ -878,32 +1220,39 @@ describe("the developer MCP server", () => {
     it("sends nothing to a billed endpoint, and nothing a tool did not declare", async () => {
       const used = new Set<string>();
       for (const name of toolNames) {
-        seen = [];
-        for (const args of CALLS[name] ?? []) {
-          const result = await call(name, args, BEARER);
-          assert.equal(result.isError, false, `${name} ${JSON.stringify(args)}: ${result.text}`);
-        }
+        // The lookups run both ways, the account tools signed in only.
+        for (const credential of catalog[name]!.access === "sign-in" ? [SIGNED_IN] : [BEARER, SIGNED_IN]) {
+          seen = [];
+          for (const args of CALLS[name] ?? []) {
+            const result = await call(name, args, credential);
+            assert.equal(result.isError, false, `${name} ${JSON.stringify(args)}: ${result.text}`);
+          }
 
-        const declared = (catalog[name]?.upstream ?? []).map(
-          (endpoint) => new RegExp(`^${FREE_ENDPOINTS[endpoint].replace("{facet}", "[a-z_]+")}$`),
-        );
-        for (const request of seen) {
-          assert.equal(isBilledPath(request.path), false, `${name} called a billed endpoint: ${request.method} ${request.path}`);
-          assert.ok(!/\/signals(?:$|[/?])/.test(request.pathname), `${name} requested signals: ${request.path}`);
-          assert.equal(request.method, "GET", `${name} sent a ${request.method}: every lookup is a read`);
-          assert.ok(
-            declared.some((pattern) => pattern.test(request.pathname)),
-            `${name} called ${request.pathname}, which TOOL_CATALOG does not declare for it`,
+          const declared = catalog[name]!.upstream.flatMap((endpoint) =>
+            routes(endpoint).map((template) => ({ method: ENDPOINTS[endpoint].method, pattern: pattern(template) })),
           );
-          used.add(request.pathname);
+          for (const request of seen) {
+            assert.equal(isBilledPath(request.path), false, `${name} called a billed endpoint: ${request.method} ${request.path}`);
+            assert.ok(!/\/signals(?:$|[/?])/.test(request.pathname), `${name} requested signals: ${request.path}`);
+            assert.ok(
+              declared.some((entry) => entry.method === request.method && entry.pattern.test(request.pathname)),
+              `${name} called ${request.method} ${request.pathname}, which TOOL_CATALOG does not declare for it`,
+            );
+            used.add(`${request.method} ${request.pathname}`);
+          }
+          if (catalog[name]!.access === "none") assert.deepEqual(seen, [], `${name} must not call upstream`);
         }
-        if (!catalog[name]?.needsKey) assert.deepEqual(seen, [], `${name} is keyless and must not call upstream`);
       }
 
       // The calls above have to reach every endpoint, or the guard proves less than it claims.
-      for (const [endpoint, template] of Object.entries(FREE_ENDPOINTS)) {
-        const pattern = new RegExp(`^${template.replace("{facet}", "[a-z_]+")}$`);
-        assert.ok([...used].some((pathname) => pattern.test(pathname)), `no test call reached ${endpoint}`);
+      for (const endpoint of Object.keys(ENDPOINTS) as EndpointName[]) {
+        for (const template of routes(endpoint)) {
+          const reached = [...used].some((call) => {
+            const [method, pathname] = call.split(" ");
+            return method === ENDPOINTS[endpoint].method && pattern(template).test(pathname!);
+          });
+          assert.ok(reached, `no test call reached ${template}`);
+        }
       }
     });
   });

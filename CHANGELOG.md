@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.5.0
+
+Sign in with your Jobo account, and the server works on it: ten new tools add companies to your Managed Feed
+and make, change and delete your saved feeds.
+
+### Added
+
+- **Sign-in (OAuth).** Add the URL with no header and the client opens Jobo's sign-in. One consent screen covers
+  every tool, with three permissions: `jobs:read`, `managed:write` and `feeds:write`. The server publishes
+  `/.well-known/oauth-protected-resource`.
+- **Managed Feed companies**: `match_companies` (free, changes nothing), `add_companies` (free),
+  `request_new_companies` (a fee for each company added after review) and `check_company_requests`. A request has to carry
+  the exact total the user accepted. A company name alone never matches.
+- **Saved feeds**: `list_feeds`, `get_feed`, `preview_feed`, `create_feed`, `update_feed` and `delete_feed`. A change or a
+  delete carries the feed's revision, a delete also its exact name, and a change that would make an outbound feed
+  send everything again is refused until the user accepts that.
+- **Strict inputs** on the new tools: an unknown field, a value no live job has, or half a preview is refused with
+  what to send instead.
+
+### Changed
+
+- **Connecting now takes a sign-in or an API key.** `initialize` and `server/discover` with neither answer with an
+  HTTP 401 and a sign-in challenge. A client that was added with no key signs in the next time it connects; one that
+  sends a key sees no change.
+- **A tool that needs a credential and gets none answers with the same 401**, where it used to return a tool error.
+  That is what starts a client's sign-in.
+- **An API key runs the three `find_` lookups only**, as before. The new tools answer it with the steps to sign in.
+- `_meta["world.jobo/api-key"]` has a third value, `not-accepted`, for the tools that need the sign-in.
+- **Local mode (`--stdio`)** has no sign-in: the new tools are listed and say how to use the hosted server.
+
 ## 0.4.0
 
 Hiring Signals: the two signals tools know `sort`, and the polling advice is the stored-order one. The old

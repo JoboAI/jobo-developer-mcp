@@ -1,5 +1,8 @@
 /**
- * API keys the Jobo API has just refused, remembered for a minute.
+ * API keys and access tokens the Jobo API has just refused, remembered for a
+ * minute. For a key, that spares the API; for a token it is also what starts a
+ * new sign-in, because a client only does that from a real HTTP 401 and the
+ * refusal itself came back inside a 200 (see `authenticate` in `index.ts`).
  *
  * The hosted server calls the API from inside the cluster, and the API blocks
  * an address for five minutes after 60 refused keys in five minutes

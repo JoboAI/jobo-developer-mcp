@@ -9,15 +9,18 @@
  * "which id, which value, which field": company ids, occupations, filter
  * values, the filter contract, and a checked request body. It never searches.
  *
- * Same stack as the job-search server: Streamable HTTP on one `/mcp` endpoint,
- * stateless, both protocol eras. The difference is auth. There is no OAuth
- * here: a developer already holds an API key, and a coding agent or a CI job
- * sets a static header far more easily than it completes a browser sign-in.
+ * It is also where a developer fills their Managed Feed from the same chat:
+ * match a list of companies, add the ones Jobo has, request the ones it does not.
+ * And where they build saved feeds: try conditions, save, change and delete them.
  *
- * Local mode: `--stdio` serves the same eight tools over stdin and stdout, for a
+ * Same stack as the job-search server: Streamable HTTP on one `/mcp` endpoint,
+ * stateless, both protocol eras, and the same sign-in. An API key in a static
+ * header still works for the lookups, for a CI job or a client with no sign-in.
+ *
+ * Local mode: `--stdio` serves the same tools over stdin and stdout, for a
  * client that starts the server as a child process and for a directory that
  * builds and inspects one. The key is then the `JOBO_API_KEY` environment
- * variable; nothing listens on a port.
+ * variable; nothing listens on a port, and there is no sign-in.
  */
 
 import { createHash } from "node:crypto";
@@ -28,13 +31,25 @@ import { createMcpHandler } from "@modelcontextprotocol/server";
 import type { AuthInfo } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 
-import { API_KEY_ENV, STDIO, apiKeyFromHeaders } from "./auth.js";
 import {
+  API_KEYS_URL,
+  API_KEY_ENV,
+  FEEDS_SCOPE,
+  SCOPES,
+  STDIO,
+  apiKeyFromHeaders,
+  isAccessToken,
+  lacksScope,
+  tokenExpiry,
+} from "./auth.js";
+import {
+  AUTH_SERVER_ISSUER,
   ENDPOINT_URL,
   PORT,
   PROTOCOL_VERSIONS,
   PUBLIC_URL,
   REGISTRY_NAME,
+  RESOURCE_METADATA_URL,
   SERVER_DESCRIPTION,
   SERVER_ICONS,
   SERVER_NAME,
@@ -50,24 +65,35 @@ import {
   etagMatches,
   serverCardUrl,
 } from "./discovery.js";
-import { buildServer } from "./server.js";
+import { rejectedKeys } from "./rejected-keys.js";
+import { type ToolEntry, buildServer, toolEntry } from "./server.js";
 import { apiBaseUrl, forwardedFor } from "./upstream.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  The API key
+//  Who is calling
 //
-//  Nothing on `/mcp` is refused at the HTTP layer. The handshake, `tools/list`
-//  and the three contract tools are the same for every caller and touch no
-//  upstream, so they are answered with no key. A tool that does need the key
-//  and gets none says so in its own result, with the header to add: a 401
-//  would make an MCP client start an OAuth flow this server does not have,
-//  which is why there is no protected-resource metadata either.
+//  Connecting takes a sign-in or an API key: the handshake is refused with a
+//  real HTTP 401 when it has neither, and so is a tool that needs one. Clients
+//  start a sign-in from the status and its challenge, not from an error inside a
+//  200, and they decide how a server signs people in when it is added. One that
+//  answers the handshake openly is saved as needing no sign-in, and its account
+//  tools can then never work. The same 401 answers a token that has expired or
+//  that the API refused a moment ago; one not granted what the tool needs gets a
+//  403.
 //
-//  The key is read from the current request and handed to the tool call as
-//  `ctx.http.authInfo.token`; it is forwarded to the Jobo API, never stored and
-//  never logged. (A key the API refuses is remembered for a minute, as a hash
-//  only: `rejected-keys.ts`.) Which key a lookup runs on is decided in one
-//  place: `resolveApiKey` in `auth.ts`.
+//  `tools/list` and the five contract tools are the same for every caller and
+//  touch no upstream, so a stateless call that skips the handshake is answered
+//  with no credential. The website's assistant reads the tool list that way.
+//
+//  That is all this gate decides. It does not verify a token's signature: the
+//  Jobo API does, against the issuer, the audience and the scope, and a second
+//  validator here could only drift from it.
+//
+//  The credential is read from the current request and handed to the tool call
+//  as `ctx.http.authInfo.token`; it is forwarded to the Jobo API, never stored
+//  and never logged. (One the API refuses is remembered for a minute, as a hash
+//  only: `rejected-keys.ts`.) What a call runs on is decided in one place:
+//  `resolveCaller` in `auth.ts`.
 // ─────────────────────────────────────────────────────────────────────────────
 
 declare global {
@@ -79,15 +105,76 @@ declare global {
   }
 }
 
-function attachApiKey(req: express.Request, _res: express.Response, next: express.NextFunction): void {
-  const key = apiKeyFromHeaders(req.headers);
-  if (key) {
-    // The caller's address rides along with the key, so the API's per-address
-    // throttle on refused keys counts this caller and not this server (see
-    // `forwardedFor` in `upstream.ts`).
-    const caller = forwardedFor(req.headers["x-forwarded-for"], req.socket.remoteAddress);
-    req.auth = { token: key, clientId: "", scopes: [], ...(caller ? { extra: { forwardedFor: caller } } : {}) };
+type Challenge = "invalid_request" | "invalid_token" | "insufficient_scope";
+
+/** Refuse at the HTTP layer, naming where to sign in and every scope one sign-in should ask for. */
+function challenge(res: express.Response, error: Challenge, description: string): void {
+  res
+    .status(error === "insufficient_scope" ? 403 : 401)
+    .header(
+      "WWW-Authenticate",
+      `Bearer realm="${PUBLIC_URL}", error="${error}", error_description="${description}", ` +
+        `resource_metadata="${RESOURCE_METADATA_URL}", scope="${SCOPES.join(" ")}"`,
+    )
+    .json({ error, error_description: description });
+}
+
+type Message = { method?: unknown; params?: { name?: unknown } } | null | undefined;
+
+/** The JSON-RPC messages in this request. A 2025-era body can be a batch. */
+function messagesIn(body: unknown): Message[] {
+  return (Array.isArray(body) ? body : [body]) as Message[];
+}
+
+/** How a client opens a connection, in the 2025 and the 2026 protocol. */
+const HANDSHAKES: unknown[] = ["initialize", "server/discover"];
+
+function toolsCalled(messages: Message[]): ToolEntry[] {
+  return messages
+    .filter((message) => message?.method === "tools/call")
+    .map((message) => toolEntry(message?.params?.name))
+    .filter((entry) => entry !== undefined);
+}
+
+function authenticate(req: express.Request, res: express.Response, next: express.NextFunction): void {
+  const sent = apiKeyFromHeaders(req.headers);
+  const messages = messagesIn(req.body);
+  const connecting = messages.some((message) => HANDSHAKES.includes(message?.method));
+  const called = toolsCalled(messages);
+  const account = called.flatMap((entry) => (entry.access === "sign-in" ? [entry.scope] : []));
+  if (!sent) {
+    if (connecting || called.some((entry) => entry.access !== "none")) {
+      const orKey = account.length > 0 ? "" : ` Or send a Jobo API key as a Bearer token: ${API_KEYS_URL}`;
+      challenge(res, "invalid_request", `Sign in to Jobo to use this ${connecting ? "server" : "tool"}.${orKey}`);
+      return;
+    }
+    next();
+    return;
   }
+
+  if (isAccessToken(sent)) {
+    const expires = tokenExpiry(sent);
+    if (expires !== null && expires * 1000 <= Date.now()) {
+      challenge(res, "invalid_token", "The access token has expired");
+      return;
+    }
+    if (rejectedKeys.rejection(sent) !== undefined) {
+      challenge(res, "invalid_token", "The access token was rejected");
+      return;
+    }
+    const missing = account.find((scope) => lacksScope(sent, scope));
+    if (missing) {
+      const what = missing === FEEDS_SCOPE ? "saved feeds" : "companies";
+      challenge(res, "insufficient_scope", `Sign in again and allow this app to manage your ${what}`);
+      return;
+    }
+  }
+
+  // The caller's address rides along, so the API's per-address throttle on
+  // refused credentials counts this caller and not this server (see
+  // `forwardedFor` in `upstream.ts`).
+  const caller = forwardedFor(req.headers["x-forwarded-for"], req.socket.remoteAddress);
+  req.auth = { token: sent, clientId: "", scopes: [], ...(caller ? { extra: { forwardedFor: caller } } : {}) };
   next();
 }
 
@@ -147,6 +234,20 @@ app.options("/mcp/server-card", serverCard);
 app.get("/.well-known/ai-catalog.json", aiCatalog);
 app.options("/.well-known/ai-catalog.json", aiCatalog);
 
+// Where a client reads how to sign in (RFC 9728). Served at the bare well-known
+// path and under the endpoint's own, because clients look in both.
+const resourceMetadata: express.RequestHandler = (_req, res) => {
+  res.set({ "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=3600" }).json({
+    resource: PUBLIC_URL,
+    resource_name: SERVER_TITLE,
+    authorization_servers: [AUTH_SERVER_ISSUER],
+    bearer_methods_supported: ["header"],
+    scopes_supported: SCOPES,
+  });
+};
+app.get("/.well-known/oauth-protected-resource", resourceMetadata);
+app.get("/.well-known/oauth-protected-resource/mcp", resourceMetadata);
+
 app.get("/health", (_req, res) => {
   res.json({ status: "ok", server: `${SERVER_NAME}-mcp`, version: SERVER_VERSION });
 });
@@ -165,7 +266,7 @@ const mcpHandler = createMcpHandler(buildServer, {
 const handleMcp = toNodeHandler(mcpHandler, {
   onerror: (err) => console.error("MCP request handling failed:", err),
 });
-app.all("/mcp", attachApiKey, (req, res) => {
+app.all("/mcp", authenticate, (req, res) => {
   void handleMcp(req, res, req.body);
 });
 
@@ -186,11 +287,7 @@ if (!STDIO && process.env.NODE_ENV !== "test") {
     console.log(`Jobo developer MCP server listening on :${PORT}`);
     console.log(`  Public URL:    ${PUBLIC_URL}`);
     console.log(`  Upstream API:  ${apiBaseUrl()}`);
-    console.log("  Auth:          the caller's Jobo API key (Authorization: Bearer), forwarded as X-Api-Key");
-    console.log(
-      "  Without a key: handshake, tools/list, list_filters, describe_search_filters, build_search_request, " +
-        "describe_signal_filters, build_signals_request",
-    );
+    console.log(`  Auth:          a Jobo sign-in at ${AUTH_SERVER_ISSUER} to connect, or an API key for the find_ tools`);
     console.log(`  Server card:   ${serverCardUrl(ENDPOINT_URL)}`);
   });
 }

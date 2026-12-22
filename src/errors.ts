@@ -6,7 +6,17 @@
  * never a raw JSON body.
  */
 
-import { API_KEYS_URL, API_KEY_ENV, ApiKeyError, STDIO, apiKeyErrorMessage } from "./auth.js";
+import {
+  API_KEYS_URL,
+  API_KEY_ENV,
+  ApiKeyError,
+  STDIO,
+  SignInRequiredError,
+  apiKeyErrorMessage,
+  signInRequiredMessage,
+} from "./auth.js";
+import { type CompanyMatch, cost, renderMatchRow } from "./companies.js";
+import { type FeedProblem, renderProblems } from "./feeds.js";
 import { UpstreamError, UpstreamResponseError, UpstreamTimeoutError, UpstreamUnreachableError } from "./upstream.js";
 
 // A type alias, not an interface: the MCP SDK's tool-result type carries an
@@ -22,6 +32,13 @@ export interface ErrorContext {
   tool: string;
   /** This server's public endpoint, for the setup snippet. */
   endpointUrl: string;
+  /** The call was made as a signed-in user, not with an API key. */
+  signedIn?: boolean;
+  /**
+   * Set when the call changes the account: how to see whether it went through.
+   * A lost answer does not mean it did not happen.
+   */
+  lookWith?: string;
 }
 
 interface UpstreamBody {
@@ -31,6 +48,8 @@ interface UpstreamBody {
   detail: string | null;
   /** Per-field messages of a validation problem, flattened. */
   fieldErrors: string[];
+  /** The whole document, for the facts a refusal carries beside its sentence. */
+  record: Record<string, unknown>;
 }
 
 /**
@@ -40,7 +59,7 @@ interface UpstreamBody {
  * caller falls back to its own sentence rather than surface a JSON fragment.
  */
 export function readUpstreamBody(body: string): UpstreamBody {
-  const empty: UpstreamBody = { code: null, detail: null, fieldErrors: [] };
+  const empty: UpstreamBody = { code: null, detail: null, fieldErrors: [], record: {} };
   if (!body) return empty;
   let parsed: unknown;
   try {
@@ -48,7 +67,7 @@ export function readUpstreamBody(body: string): UpstreamBody {
   } catch {
     return empty;
   }
-  if (typeof parsed !== "object" || parsed === null) return empty;
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return empty;
   const record = parsed as Record<string, unknown>;
   const text = (key: string): string | null => {
     const value = record[key];
@@ -63,7 +82,7 @@ export function readUpstreamBody(body: string): UpstreamBody {
       }
     }
   }
-  return { code: text("code"), detail: text("detail") ?? text("error") ?? text("title"), fieldErrors };
+  return { code: text("code"), detail: text("detail") ?? text("error") ?? text("title"), fieldErrors, record };
 }
 
 /** Text that ends like a sentence, so the next one can follow it. */
@@ -97,9 +116,91 @@ const LIVE_KEY_FIX = STDIO
   ? `set a live key (jbe_live_…) as \`${API_KEY_ENV}\` for the lookups`
   : "put a live key (jbe_live_…) in this server's header for the lookups";
 
-function upstreamMessage(err: UpstreamError): string {
-  const body = readUpstreamBody(err.message);
+/** Where a user tops up, and sees their companies and outbound feeds. */
+const PORTAL_URL = "https://enterprise.jobo.world";
+const MANAGED_PAGE_URL = `${PORTAL_URL}/managed-job-scraping`;
+const OUTBOUND_PAGE_URL = `${PORTAL_URL}/outbound-feed`;
 
+/** Said whenever a call that changes the account ends without an answer: it may have gone through. */
+const lookFirst = (lookWith: string): string => `It may have gone through. Do not send it again yet: check with ${lookWith}.`;
+
+/** The outbound feeds a refusal names. */
+const outboundFeeds = (record: Record<string, unknown>): string =>
+  Array.isArray(record.outbound_feeds) ? record.outbound_feeds.map((name) => `"${String(name)}"`).join(", ") : "see the Jobo portal";
+
+/**
+ * What to do about a refusal of the company or saved-feed routes, by its code. The API's own
+ * sentence says what happened; this adds the next step, so an agent does not
+ * retry its way past a limit that is there for its user.
+ */
+function accountRefusal(body: UpstreamBody): string | null {
+  const said = body.detail ? `${sentence(body.detail)} ` : "";
+  const { record } = body;
+  switch (body.code) {
+    case "companies_not_requestable": {
+      const rows = Array.isArray(record.results) ? (record.results as CompanyMatch[]) : [];
+      return [said.trim(), ...rows.map(renderMatchRow)].join("\n");
+    }
+    case "unknown_companies":
+      return `${said}Unknown: ${Array.isArray(record.company_ids) ? record.company_ids.join(", ") : "see the ids you sent"}.`;
+    case "cost_not_accepted":
+      return (
+        `${said}Tell your user the total of ${cost(Number(record.max_cost_credits))} and get their yes to that figure. Do not ` +
+        "change the number and send it again on your own."
+      );
+    case "insufficient_credits":
+      return `${said}Your user can top up at ${PORTAL_URL}, or request fewer companies.`;
+    case "request_in_progress":
+      return `${said}See how it is doing with \`check_company_requests\`${record.request_id ? ` and request_id "${String(record.request_id)}"` : ""}.`;
+    case "company_limit_reached":
+      return `${said}Your user can remove companies at ${MANAGED_PAGE_URL}.`;
+    case "feed_invalid":
+      return [
+        said.trim(),
+        ...renderProblems(Array.isArray(record.problems) ? (record.problems as FeedProblem[]) : []),
+        "Fix these and call again. When it is not clear which value your user meant, ask them.",
+      ].join("\n");
+    case "feed_changed":
+      return (
+        `${said}Read it again with \`get_feed\` (it is at revision ${String(record.current_revision)} now), and make sure what your ` +
+        "user asked for still fits before you send it with that revision."
+      );
+    case "resend_not_accepted":
+      return (
+        `${said}Tell your user this and wait for their yes. Then send the same call with \`accept_resend: true\`. Do not set it ` +
+        "on your own."
+      );
+    case "feed_in_use":
+      return `${said}Delivered by: ${outboundFeeds(record)}. Your user changes that at ${OUTBOUND_PAGE_URL}; this server cannot.`;
+    case "feed_name_mismatch":
+      return `${said}Ask your user which feed they mean; \`list_feeds\` shows them all. Do not swap the name to get the call through.`;
+    case "feed_not_found":
+      return `${said}\`list_feeds\` shows the ones it has.`;
+    case "feed_too_large":
+    case "feeds_unavailable":
+    case "request_not_started":
+    case "request_not_found":
+    case "account_required":
+      return said.trim();
+    default:
+      return null;
+  }
+}
+
+function upstreamMessage(err: UpstreamError, context: ErrorContext): string {
+  const body = readUpstreamBody(err.message);
+  const refusal = accountRefusal(body);
+  if (refusal) return refusal;
+
+  if (context.signedIn && err.status === 401) {
+    return "Jobo no longer accepts this sign-in. Ask your user to sign in to this server again; the next call starts it.";
+  }
+  if (context.signedIn && err.status === 403) {
+    return (
+      body.detail ??
+      `This sign-in was not given permission to run \`${context.tool}\`. Ask your user to sign in to this server again and allow it.`
+    );
+  }
   if (err.status === 401) {
     return (
       `The Jobo API rejected the API key${body.detail ? ` (${body.detail})` : ""}. Check the key in ` +
@@ -127,6 +228,9 @@ function upstreamMessage(err: UpstreamError): string {
     const problems = body.fieldErrors.length > 0 ? body.fieldErrors.join(" ") : body.detail;
     return `The Jobo API rejected the request${problems ? `: ${problems}` : "."}`;
   }
+  if (err.status >= 500 && context.lookWith) {
+    return `The Jobo API did not finish this call (HTTP ${err.status}). ${lookFirst(context.lookWith)}`;
+  }
   if (err.status >= 500) {
     return (
       `The Jobo API is temporarily unavailable (HTTP ${err.status})${body.detail ? `: ${sentence(body.detail)}` : "."} ` +
@@ -140,8 +244,15 @@ export function toToolError(err: unknown, context: ErrorContext): ToolError {
   let text: string;
   if (err instanceof ApiKeyError) {
     text = apiKeyErrorMessage(err, context.tool, context.endpointUrl);
+  } else if (err instanceof SignInRequiredError) {
+    text = signInRequiredMessage(context.tool, context.endpointUrl);
   } else if (err instanceof UpstreamError) {
-    text = upstreamMessage(err);
+    text = upstreamMessage(err, context);
+  } else if (
+    context.lookWith &&
+    (err instanceof UpstreamTimeoutError || err instanceof UpstreamResponseError || err instanceof UpstreamUnreachableError)
+  ) {
+    text = `The Jobo API's answer to this call was lost. ${lookFirst(context.lookWith)}`;
   } else if (err instanceof UpstreamTimeoutError) {
     text = `The Jobo API did not answer within ${Math.round(err.timeoutMs / 1000)} seconds. Retry shortly; nothing was billed.`;
   } else if (err instanceof UpstreamResponseError) {

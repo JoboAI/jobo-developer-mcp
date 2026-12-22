@@ -6,6 +6,8 @@ import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { TOOL_CATALOG } from "./server.js";
+
 // Local mode end to end: the built server started with `--stdio`, driven over
 // its stdin and stdout the way a client or a directory's build check drives it,
 // with a local HTTP server standing in for the Jobo API.
@@ -146,16 +148,7 @@ describe("local mode over stdio", () => {
 
     assert.equal((opened.result?.serverInfo as { name: string }).name, "jobo-developer");
     const tools = listed.result?.tools as Array<{ name: string; description: string }>;
-    assert.deepEqual(tools.map((tool) => tool.name).sort(), [
-      "build_search_request",
-      "build_signals_request",
-      "describe_search_filters",
-      "describe_signal_filters",
-      "find_companies",
-      "find_filter_values",
-      "find_locations",
-      "list_filters",
-    ]);
+    assert.deepEqual(tools.map((tool) => tool.name).sort(), Object.keys(TOOL_CATALOG).sort());
     // The hosted server takes the key as a header. Here it is an environment variable, and the tools say so.
     const keyed = tools.find((tool) => tool.name === "find_companies")!;
     assert.match(keyed.description, /JOBO_API_KEY/);
@@ -192,6 +185,20 @@ describe("local mode over stdio", () => {
     assert.match(textOf(reply), /"env": \{ "JOBO_API_KEY": "<your key>" \}/);
     assert.doesNotMatch(textOf(reply), /Authorization: Bearer/, "a header is not how a local server takes the key");
     assert.equal(seen.length, 0, "no request is made without a key");
+  });
+
+  it("sends the user to the hosted server for the account tools, key or no key, and calls nothing", async () => {
+    seen = [];
+    const session = start({ JOBO_API_KEY: KEY });
+    await session.open();
+
+    for (const [tool, args] of [["list_feeds", {}], ["match_companies", { companies: [{ website: "acme.com" }] }]] as const) {
+      const reply = await session.call(tool, args);
+      assert.equal(reply.result?.isError, true, tool);
+      assert.match(textOf(reply), /runs locally and has no sign-in/);
+      assert.match(textOf(reply), /claude mcp add --transport http jobo-developer https:\/\/dev-mcp\.jobo\.world\/mcp/);
+    }
+    assert.equal(seen.length, 0);
   });
 
   it("runs a lookup on the key from the environment", async () => {

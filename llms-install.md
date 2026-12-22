@@ -1,22 +1,45 @@
 # Installing the Jobo developer MCP server
 
-For an AI agent setting this server up for a developer. It gives a coding agent eight free reference tools
-for writing code against the Jobo jobs API: company ids, filter values, places, the filter contracts, and
-checked search and Hiring Signals requests. It never searches jobs and never reads signals.
+For an AI agent setting this server up for a developer. It gives a coding agent tools for writing code against
+the Jobo jobs API: company ids, filter values, places, the filter contracts, and checked search and Hiring
+Signals requests. For a signed-in user it also adds companies to their Managed Feed and manages their saved
+feeds. It never searches jobs and never reads signals.
 
-## What you need
+## Option 1: the hosted server, with a sign-in (recommended)
 
-A Jobo API key for the three lookup tools (`find_companies`, `find_filter_values`, `find_locations`). The
-developer creates one at https://enterprise.jobo.world/api-keys. Ask them for it, or better, ask them to put
-it in the `JOBO_API_KEY` environment variable. Never write the key into a file that could be committed.
+Streamable HTTP at `https://dev-mcp.jobo.world/mcp`. No key and no header.
 
-The other five tools (`list_filters`, `describe_search_filters`, `build_search_request`,
-`describe_signal_filters`, `build_signals_request`) need no key, so the server is useful before the developer
-has one.
+Claude Code:
 
-## Option 1: the hosted server (recommended)
+```bash
+claude mcp add --transport http jobo-developer https://dev-mcp.jobo.world/mcp
+claude mcp login jobo-developer
+```
 
-Streamable HTTP at `https://dev-mcp.jobo.world/mcp`, with one header:
+Codex (`codex mcp login jobo-developer` if the browser does not open by itself):
+
+```bash
+codex mcp add jobo-developer --url https://dev-mcp.jobo.world/mcp
+```
+
+Any other client:
+
+```json
+{
+  "mcpServers": {
+    "jobo-developer": {
+      "url": "https://dev-mcp.jobo.world/mcp"
+    }
+  }
+}
+```
+
+The developer signs in and approves the permissions in their own browser. Do not do that step for them.
+
+## Option 2: the hosted server, with an API key
+
+For a client that cannot sign in. The key runs `find_companies`, `find_filter_values` and `find_locations`; the company and
+saved-feed tools need the sign-in.
 
 ```json
 {
@@ -31,12 +54,14 @@ Streamable HTTP at `https://dev-mcp.jobo.world/mcp`, with one header:
 }
 ```
 
-If the client expands environment variables in its config, write the variable instead of the key.
+The developer creates a key at https://enterprise.jobo.world/api-keys. Ask them to put it in the `JOBO_API_KEY`
+environment variable; if the client expands environment variables in its config, write the variable instead of
+the key. Never write the key into a file that could be committed.
 
-## Option 2: local, over stdio
+## Option 3: local, over stdio
 
-For a client that starts servers as child processes. Needs Node.js 20 or later and version 0.2.0 or later of
-the package.
+For a client that starts servers as child processes. Needs Node.js 20 or later. There is no sign-in here, so it
+has the same reach as an API key.
 
 ```json
 {
@@ -54,9 +79,10 @@ the package.
 
 ## Check it works
 
-1. List the server's tools. There are eight.
-2. Call `list_filters` with no arguments. It needs no key and returns the fixed filter vocabularies.
-3. With a key, call `find_companies` with `{"q": "stripe"}`. It returns companies with their ids.
+1. List the server's tools. There are eighteen.
+2. Call `list_filters` with no arguments. It needs no credential and returns the fixed filter vocabularies.
+3. Call `find_companies` with `{"q": "stripe"}`. It returns companies with their ids.
+4. Signed in, call `list_feeds`. It returns the developer's saved feeds, or says there are none.
 
-If a `find_` tool answers that it needs the key, the header or the variable did not reach the server: the
-error text says which one to set. Every tool on this server is free.
+If a tool answers that it needs a sign-in or a key, the error text says what to do. One tool can cost money,
+`request_new_companies`: never call it before the developer has said yes to the total it states.

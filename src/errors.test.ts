@@ -20,7 +20,7 @@ describe("readUpstreamBody", () => {
 
   it("yields nothing for anything that is not such a document", () => {
     for (const body of ["", "<html>502</html>", "[]", "null", '"text"']) {
-      assert.deepEqual(readUpstreamBody(body), { code: null, detail: null, fieldErrors: [] }, body);
+      assert.deepEqual(readUpstreamBody(body), { code: null, detail: null, fieldErrors: [], record: {} }, body);
     }
   });
 });
@@ -98,6 +98,47 @@ describe("toToolError", () => {
     const message = text(new UpstreamResponseError(200));
     assert.ok(message.startsWith("The Jobo API answered HTTP 200 with a body that is not JSON"));
     assert.ok(!message.includes("Could not reach"));
+  });
+});
+
+describe("a refusal on the account says what to do next, and never how to get past it", () => {
+  const account = { ...context, tool: "update_feed", signedIn: true, lookWith: "`list_feeds`" };
+  const refused = (status: number, body: object): string => toToolError(new UpstreamError(status, JSON.stringify(body)), account).content[0]!.text;
+
+  it("asks for the user's yes to a cost, and to a re-send", () => {
+    const costly = refused(409, { code: "cost_not_accepted", detail: "The most this can cost is 1,000 credits.", max_cost_credits: 1000 });
+    assert.ok(costly.includes("1,000 credits (US$1.00)") && costly.includes("Do not change the number"), costly);
+    const resend = refused(409, { code: "resend_not_accepted", detail: "Nothing was changed.", outbound_feeds: ["Warehouse"] });
+    assert.ok(resend.includes("wait for their yes") && resend.includes("`accept_resend: true`"), resend);
+  });
+
+  it("names every problem of a feed, the ids it does not know and the feeds in the way", () => {
+    const invalid = refused(400, {
+      code: "feed_invalid",
+      detail: "The feed is not valid.",
+      problems: [{ path: "conditions[1].values", code: "unknown_value", message: "No live job has 'nursng' as job.subcategory. Did you mean: nursing?" }],
+    });
+    assert.ok(invalid.includes("- conditions[1].values: No live job has 'nursng'"), invalid);
+    assert.ok(refused(422, { code: "unknown_companies", detail: "No.", company_ids: ["a1"] }).includes("Unknown: a1."));
+    assert.ok(refused(409, { code: "feed_in_use", detail: "No.", outbound_feeds: ["Warehouse"] }).includes('"Warehouse"'));
+    assert.ok(refused(409, { code: "feed_changed", detail: "No.", current_revision: 7 }).includes("revision 7"));
+  });
+
+  it("does not suggest another name when the name and the id of a feed to delete disagree", () => {
+    assert.ok(refused(409, { code: "feed_name_mismatch", detail: "Nothing was deleted." }).includes("Ask your user which feed they mean"));
+  });
+
+  it("says to look first when the answer to a change was lost", () => {
+    for (const err of [new UpstreamError(502, ""), new UpstreamTimeoutError(60_000), new UpstreamUnreachableError(new Error("reset"))]) {
+      const message = toToolError(err, account).content[0]!.text;
+      assert.ok(message.includes("It may have gone through") && message.includes("`list_feeds`"), message);
+      assert.ok(!message.includes("nothing was billed"), message);
+    }
+  });
+
+  it("says when to sign in again", () => {
+    assert.ok(refused(401, {}).includes("sign in to this server again"));
+    assert.ok(refused(403, {}).includes("allow it"));
   });
 });
 

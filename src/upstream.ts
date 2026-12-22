@@ -1,17 +1,21 @@
 /**
- * Upstream client for the Jobo REST API's free lookup endpoints.
+ * Upstream client for the Jobo REST API.
  *
- * These are the API-key endpoints `jobo-cli` uses in its free commands
- * (`companies`, `locations`, `filters`, `occupations`). Every one is rate
- * limited and none is billed.
+ * A tool cannot name a path: it names one of `ENDPOINTS`, and `callApi` builds
+ * the request from that. The lookups are free `GET`s, on the API-key routes
+ * `jobo-cli` uses or, for a signed-in user, on the MCP routes that answer the
+ * same. The company and saved-feed routes take a signed-in user only. Reaching a
+ * billed endpoint (search, feed, geocode, signals) takes a new entry in this file,
+ * where `upstream.test.ts` fails it.
  *
- * A tool cannot name a path: it names one of `FREE_ENDPOINTS`, and `callApi`
- * builds the URL from that. Reaching a billed endpoint (search, feed, geocode, signals)
- * therefore takes a new entry in this file, where `upstream.test.ts` fails it.
+ * One entry can lead to a charge, and none of its own: `companiesRequest` asks
+ * Jobo to look for companies, and each one added after review costs its fee.
+ * The API refuses it without the exact total the user accepted.
  */
 
 import { DEFAULT_BASE_URL } from "@jobo-ai/connector-core";
 
+import type { Credential } from "./auth.js";
 import { rejectedKeys } from "./rejected-keys.js";
 
 /**
@@ -24,19 +28,61 @@ export function apiBaseUrl(): string {
   return (process.env.JOBO_API_URL || DEFAULT_BASE_URL).replace(/\/+$/, "");
 }
 
-/** Every upstream endpoint this server may call. All `GET`, all free. */
-export const FREE_ENDPOINTS = {
-  /** Companies by name or domain prefix, with every board id and a live job count. */
-  companiesSuggest: "/api/connectors/companies/suggest",
-  /** Values of one open-vocabulary filter, with live job counts. */
-  filterOptions: "/api/connectors/filter-options/{facet}",
-  /** Places by name prefix, with the labels the job index stores. Not the billed geocoder. */
-  locationsSuggest: "/api/connectors/locations/suggest",
-  /** The occupation taxonomy, in one response. */
-  occupations: "/api/occupations",
-} as const;
+interface Endpoint {
+  method: "GET" | "POST" | "PATCH";
+  /** The route an API key takes. Absent: no key reaches this endpoint. */
+  keyPath?: string;
+  /** The route a signed-in user's token takes. */
+  path: string;
+  /** Changes the account. Never sent twice by itself: see `callApi`. */
+  writes?: true;
+}
 
-export type FreeEndpoint = keyof typeof FREE_ENDPOINTS;
+/** Every upstream endpoint this server may call. */
+export const ENDPOINTS = {
+  /** Companies by name or domain prefix, with every board id and a live job count. */
+  companiesSuggest: {
+    method: "GET",
+    keyPath: "/api/connectors/companies/suggest",
+    path: "/api/mcp/companies/suggest",
+  },
+  /** Values of one open-vocabulary filter, with live job counts. */
+  filterOptions: {
+    method: "GET",
+    keyPath: "/api/connectors/filter-options/{facet}",
+    path: "/api/mcp/filter-options/{facet}",
+  },
+  /** Places by name prefix, with the labels the job index stores. Not the billed geocoder. */
+  locationsSuggest: {
+    method: "GET",
+    keyPath: "/api/connectors/locations/suggest",
+    path: "/api/mcp/locations/suggest",
+  },
+  /** With a key, the whole occupation taxonomy. Signed in, the occupations whose name holds `q`. */
+  occupations: { method: "GET", keyPath: "/api/occupations", path: "/api/mcp/occupations" },
+  /** What each company of a list is to this account. Stores nothing, though it is a POST. */
+  companiesMatch: { method: "POST", path: "/api/mcp/managed-companies/match" },
+  /** Adds catalog companies to the Managed Feed. Free. */
+  companiesAdd: { method: "POST", path: "/api/mcp/managed-companies", writes: true },
+  /** Asks for companies the catalog does not hold. Each one added costs its fee. */
+  companiesRequest: { method: "POST", path: "/api/mcp/managed-companies/requests", writes: true },
+  /** The account's recent requests. */
+  requestsList: { method: "GET", path: "/api/mcp/managed-companies/requests" },
+  /** One request, company by company. */
+  requestsGet: { method: "GET", path: "/api/mcp/managed-companies/requests/{id}" },
+  /** The account's saved feeds. What a feed is, never its jobs: reading those is billed. */
+  feedsList: { method: "GET", path: "/api/mcp/feeds" },
+  feedsGet: { method: "GET", path: "/api/mcp/feeds/{id}" },
+  /** Counts and a few sample jobs for conditions that are not saved. Stores nothing, though it is a POST. */
+  feedsPreview: { method: "POST", path: "/api/mcp/feeds/preview" },
+  /** The same for a saved feed. */
+  feedsPreviewSaved: { method: "GET", path: "/api/mcp/feeds/{id}/preview" },
+  feedsCreate: { method: "POST", path: "/api/mcp/feeds", writes: true },
+  feedsUpdate: { method: "PATCH", path: "/api/mcp/feeds/{id}", writes: true },
+  feedsDelete: { method: "POST", path: "/api/mcp/feeds/{id}/delete", writes: true },
+} as const satisfies Record<string, Endpoint>;
+
+export type EndpointName = keyof typeof ENDPOINTS;
 
 /**
  * Paths that cost money: job search (billed per job returned), the feed (per
@@ -61,13 +107,23 @@ export function isBilledPath(path: string): boolean {
 
 export type QueryParams = Record<string, string | number | undefined>;
 
-/** The request path for an endpoint: its template with `{facet}` filled in, plus the non-empty query parameters. */
-export function upstreamPath(endpoint: FreeEndpoint, options: { facet?: string; query?: QueryParams } = {}): string {
-  let path: string = FREE_ENDPOINTS[endpoint];
-  if (path.includes("{facet}")) {
-    if (!options.facet) throw new Error(`upstreamPath: ${endpoint} needs a facet`);
-    path = path.replace("{facet}", encodeURIComponent(options.facet));
-  }
+/**
+ * The request path for an endpoint and a kind of caller: its template with
+ * `{facet}` or `{id}` filled in, plus the non-empty query parameters.
+ */
+export function upstreamPath(
+  endpoint: EndpointName,
+  caller: Credential["kind"],
+  options: { facet?: string; id?: string; query?: QueryParams } = {},
+): string {
+  const entry: Endpoint = ENDPOINTS[endpoint];
+  const template = caller === "oauth" ? entry.path : entry.keyPath;
+  if (!template) throw new Error(`upstreamPath: an API key cannot call ${endpoint}`);
+  const path = template.replace(/\{(facet|id)\}/, (_, name: "facet" | "id") => {
+    const value = options[name];
+    if (!value) throw new Error(`upstreamPath: ${endpoint} needs ${name === "id" ? "an id" : "a facet"}`);
+    return encodeURIComponent(value);
+  });
   const parts: string[] = [];
   for (const [key, value] of Object.entries(options.query ?? {})) {
     if (value === undefined || value === "") continue;
@@ -177,6 +233,8 @@ export function forwardedFor(
 // hanging an agent's turn (Node's fetch has no default timeout). It is the
 // most one call waits on a silent API: a timeout is not retried.
 export const REQUEST_TIMEOUT_MS = 15_000;
+/** The account routes check a list of companies, or count every live job a feed holds, so they get longer. */
+export const ACCOUNT_TIMEOUT_MS = 60_000;
 const MAX_ATTEMPTS = 3;
 const RETRY_BASE_DELAY_MS = 250;
 
@@ -189,6 +247,9 @@ export function isRetryableStatus(status: number): boolean {
 
 export interface CallOptions {
   facet?: string;
+  id?: string;
+  /** Sent as JSON. For the `POST` and `PATCH` endpoints. */
+  body?: unknown;
   query?: QueryParams;
   /** Sent as `User-Agent`, so the API's logs can tell this server's version. */
   userAgent?: string;
@@ -199,40 +260,46 @@ export interface CallOptions {
 }
 
 /**
- * `GET` one free endpoint with the caller's API key.
- *
- * The key travels as `X-Api-Key`: that is the header the REST API reads, and
- * the one a developer's own integration will send.
+ * Call one endpoint as the caller: an API key travels as `X-Api-Key`, the header
+ * a developer's own integration will send, and an access token as a Bearer.
  *
  * What is tried again, up to three times: a gateway status (502, 503, 504) and
  * a connection that failed before an answer came, both of which a rolling
  * deploy produces and both of which pass in a moment. What is not: any other
- * status, a timeout, and an answer that is not JSON.
+ * status, a timeout, an answer that is not JSON, and any call that changes the
+ * account. The first try of that one may have gone through, so its error tells
+ * the agent to look before it asks again.
  *
- * A key the API refused in the last minute is refused again here, with the
- * API's own answer and without a request (see `rejected-keys.ts`).
+ * A credential the API refused a moment ago is not sent again: a key gets the
+ * API's own answer from memory (see `rejected-keys.ts`), and a token gets a real
+ * 401 at the HTTP layer, which is what starts a new sign-in.
  */
-export async function callApi<T>(endpoint: FreeEndpoint, apiKey: string, options: CallOptions = {}): Promise<T> {
-  const path = upstreamPath(endpoint, options);
-  // Belt and braces: FREE_ENDPOINTS holds no billed path, and a test proves it.
+export async function callApi<T>(endpoint: EndpointName, caller: Credential, options: CallOptions = {}): Promise<T> {
+  const entry: Endpoint = ENDPOINTS[endpoint];
+  const path = upstreamPath(endpoint, caller.kind, options);
+  // Belt and braces: ENDPOINTS holds no billed path, and a test proves it.
   if (isBilledPath(path)) throw new Error(`Refusing to call a billed endpoint: ${path}`);
 
-  const refused = rejectedKeys.rejection(apiKey);
+  const secret = caller.kind === "oauth" ? caller.token : caller.key;
+  const refused = rejectedKeys.rejection(secret);
   if (refused !== undefined) throw new UpstreamError(401, refused);
 
+  const attempts = entry.writes ? 1 : MAX_ATTEMPTS;
   const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
   let lastError: unknown;
 
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+  for (let attempt = 1; attempt <= attempts; attempt++) {
     // One signal per attempt, covering the body as well as the headers. Asked
     // directly below, because the error a timed-out fetch throws varies.
     const signal = AbortSignal.timeout(timeoutMs);
     try {
       const response = await fetch(`${apiBaseUrl()}${path}`, {
-        method: "GET",
+        method: entry.method,
+        ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
         headers: {
           Accept: "application/json",
-          "X-Api-Key": apiKey,
+          ...(options.body === undefined ? {} : { "Content-Type": "application/json" }),
+          ...(caller.kind === "oauth" ? { Authorization: `Bearer ${caller.token}` } : { "X-Api-Key": caller.key }),
           // Unrecognised names count as `other` in the API's metrics until the
           // server-side allowlist learns this one.
           "X-Jobo-Client": "dev-mcp",
@@ -243,9 +310,9 @@ export async function callApi<T>(endpoint: FreeEndpoint, apiKey: string, options
       });
       const text = (await response.text()).trim();
 
-      if (response.status === 401) rejectedKeys.remember(apiKey, text);
+      if (response.status === 401) rejectedKeys.remember(secret, text);
       if (!response.ok) {
-        if (isRetryableStatus(response.status) && attempt < MAX_ATTEMPTS) {
+        if (isRetryableStatus(response.status) && attempt < attempts) {
           lastError = new UpstreamError(response.status, text);
           await sleep(RETRY_BASE_DELAY_MS * attempt);
           continue;
@@ -268,7 +335,7 @@ export async function callApi<T>(endpoint: FreeEndpoint, apiKey: string, options
       // What is left is a connection that failed before an answer came
       // (reset, refused, DNS), as a rolling deploy produces.
       lastError = err;
-      if (attempt < MAX_ATTEMPTS) {
+      if (attempt < attempts) {
         await sleep(RETRY_BASE_DELAY_MS * attempt);
         continue;
       }

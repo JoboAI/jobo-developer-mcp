@@ -1,7 +1,7 @@
 {
   "name": "jobo-developer-mcp",
-  "version": "0.4.0",
-  "description": "Developer MCP server for the Jobo API — look up company ids, occupations and filter values, and build a valid job-search request, from inside a coding agent.",
+  "version": "0.5.0",
+  "description": "Developer MCP server for the Jobo API — look up ids and filter values, build a valid request, fill your Managed Feed and make saved feeds, from inside a coding agent.",
   "mcpName": "world.jobo/developer",
   "type": "module",
   "main": "dist/index.js",
