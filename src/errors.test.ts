@@ -80,11 +80,19 @@ describe("toToolError", () => {
   });
 
   it("reports a network failure as one", () => {
-    assert.equal(text(new TypeError("fetch failed")), "Could not reach the Jobo API: fetch failed");
     assert.equal(
       text(new UpstreamUnreachableError(new TypeError("fetch failed"))),
       "Could not reach the Jobo API: fetch failed",
     );
+  });
+
+  it("reports a fault of its own as one, and keeps the detail for the log", (t) => {
+    const log = t.mock.method(console, "error", () => {});
+    const own = text(new TypeError("Cannot read properties of undefined (reading 'rows')"));
+    assert.equal(own, "This server could not finish the call. That is a fault here, not in the request.");
+    assert.equal(log.mock.callCount(), 1);
+    const change = toToolError(new Error("x"), { ...context, lookWith: "`list_feeds`" }).content[0]!.text;
+    assert.ok(change.includes("Do not send it again yet: check with `list_feeds`"), change);
   });
 
   it("reports a timeout as a timeout, in seconds", () => {
@@ -107,9 +115,15 @@ describe("a refusal on the account says what to do next, and never how to get pa
 
   it("asks for the user's yes to a cost, and to a re-send", () => {
     const costly = refused(409, { code: "cost_not_accepted", detail: "The most this can cost is 1,000 credits.", max_cost_credits: 1000 });
-    assert.ok(costly.includes("1,000 credits (US$1.00)") && costly.includes("Do not change the number"), costly);
+    assert.ok(costly.includes("1,000 credits (US$1.00)") && costly.includes("get their yes to that figure") && costly.includes("Do not change the number"), costly);
     const resend = refused(409, { code: "resend_not_accepted", detail: "Nothing was changed.", outbound_feeds: ["Warehouse"] });
     assert.ok(resend.includes("wait for their yes") && resend.includes("`accept_resend: true`"), resend);
+  });
+
+  it("says a balance is too low without sending anyone to pay", () => {
+    const short = refused(402, { code: "insufficient_credits", detail: "The balance is 200 credits." });
+    assert.ok(short.includes("The balance is 200 credits.") && short.includes("Nothing was requested"), short);
+    assert.ok(!/https?:|top up/i.test(short), short);
   });
 
   it("names every problem of a feed, the ids it does not know and the feeds in the way", () => {
@@ -125,20 +139,20 @@ describe("a refusal on the account says what to do next, and never how to get pa
   });
 
   it("does not suggest another name when the name and the id of a feed to delete disagree", () => {
-    assert.ok(refused(409, { code: "feed_name_mismatch", detail: "Nothing was deleted." }).includes("Ask your user which feed they mean"));
+    assert.ok(refused(409, { code: "feed_name_mismatch", detail: "Nothing was deleted." }).includes("not clear which one the user means: ask them"));
   });
 
   it("says to look first when the answer to a change was lost", () => {
     for (const err of [new UpstreamError(502, ""), new UpstreamTimeoutError(60_000), new UpstreamUnreachableError(new Error("reset"))]) {
       const message = toToolError(err, account).content[0]!.text;
-      assert.ok(message.includes("It may have gone through") && message.includes("`list_feeds`"), message);
+      assert.ok(message.includes("It may have gone through. Do not send it again yet") && message.includes("`list_feeds`"), message);
       assert.ok(!message.includes("nothing was billed"), message);
     }
   });
 
   it("says when to sign in again", () => {
     assert.ok(refused(401, {}).includes("sign in to this server again"));
-    assert.ok(refused(403, {}).includes("allow it"));
+    assert.ok(refused(403, {}).includes("signing in to this server again"));
   });
 });
 

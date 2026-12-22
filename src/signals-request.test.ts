@@ -114,7 +114,9 @@ describe("build_signals_request: the request", () => {
       "https://connect.jobo.world/api/signals?domains=stripe.com&created_after=2026-11-24T13%3A53%3A55.837281Z&sort=created_asc&limit=20",
     );
     assert.equal(poll.request.query.created_after, at, "created_after is sent as given, every digit");
-    assert.equal(built({ domains: ["stripe.com"], sort: "Created_Asc" }).request.query.sort, "created_asc");
+    const respelled = built({ domains: ["stripe.com"], sort: "Created_Asc" });
+    assert.equal(respelled.request.query.sort, "created_asc");
+    assert.ok(respelled.warnings.some(({ field, message }) => field === "sort" && message.includes('"Created_Asc" as "created_asc"')));
 
     const company = built({ company_id: COMPANY, sort: "created_asc", created_after: at });
     assert.equal(

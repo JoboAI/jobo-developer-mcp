@@ -116,7 +116,7 @@ const LIVE_KEY_FIX = STDIO
   ? `set a live key (jbe_live_…) as \`${API_KEY_ENV}\` for the lookups`
   : "put a live key (jbe_live_…) in this server's header for the lookups";
 
-/** Where a user tops up, and sees their companies and outbound feeds. */
+/** Where a user sees their companies and outbound feeds. */
 const PORTAL_URL = "https://enterprise.jobo.world";
 const MANAGED_PAGE_URL = `${PORTAL_URL}/managed-job-scraping`;
 const OUTBOUND_PAGE_URL = `${PORTAL_URL}/outbound-feed`;
@@ -130,8 +130,8 @@ const outboundFeeds = (record: Record<string, unknown>): string =>
 
 /**
  * What to do about a refusal of the company or saved-feed routes, by its code. The API's own
- * sentence says what happened; this adds the next step, so an agent does not
- * retry its way past a limit that is there for its user.
+ * sentence says what happened; this adds what the call needs to go through, so
+ * an agent does not retry its way past a limit that is there for its user.
  */
 function accountRefusal(body: UpstreamBody): string | null {
   const said = body.detail ? `${sentence(body.detail)} ` : "";
@@ -145,35 +145,34 @@ function accountRefusal(body: UpstreamBody): string | null {
       return `${said}Unknown: ${Array.isArray(record.company_ids) ? record.company_ids.join(", ") : "see the ids you sent"}.`;
     case "cost_not_accepted":
       return (
-        `${said}Tell your user the total of ${cost(Number(record.max_cost_credits))} and get their yes to that figure. Do not ` +
-        "change the number and send it again on your own."
+        `${said}Tell the user the total of ${cost(Number(record.max_cost_credits))} and get their yes to that figure. Do not ` +
+        "change the number and send it again without it."
       );
     case "insufficient_credits":
-      return `${said}Your user can top up at ${PORTAL_URL}, or request fewer companies.`;
+      return `${said}Nothing was requested. A request for fewer companies costs less.`;
     case "request_in_progress":
-      return `${said}See how it is doing with \`check_company_requests\`${record.request_id ? ` and request_id "${String(record.request_id)}"` : ""}.`;
+      return `${said}\`check_company_requests\` shows how it is doing${record.request_id ? `, with request_id "${String(record.request_id)}"` : ""}.`;
     case "company_limit_reached":
-      return `${said}Your user can remove companies at ${MANAGED_PAGE_URL}.`;
+      return `${said}Companies are removed in the Jobo portal, at ${MANAGED_PAGE_URL}.`;
     case "feed_invalid":
       return [
         said.trim(),
         ...renderProblems(Array.isArray(record.problems) ? (record.problems as FeedProblem[]) : []),
-        "Fix these and call again. When it is not clear which value your user meant, ask them.",
+        "Nothing was saved. The call goes through once each of these is valid.",
       ].join("\n");
     case "feed_changed":
       return (
-        `${said}Read it again with \`get_feed\` (it is at revision ${String(record.current_revision)} now), and make sure what your ` +
-        "user asked for still fits before you send it with that revision."
+        `${said}It is at revision ${String(record.current_revision)} now, and \`get_feed\` shows what it holds. The change needs that ` +
+        "revision, and may no longer fit what the feed has become."
       );
     case "resend_not_accepted":
       return (
-        `${said}Tell your user this and wait for their yes. Then send the same call with \`accept_resend: true\`. Do not set it ` +
-        "on your own."
+        `${said}Tell the user this and wait for their yes. Only then send the same call with \`accept_resend: true\`.`
       );
     case "feed_in_use":
-      return `${said}Delivered by: ${outboundFeeds(record)}. Your user changes that at ${OUTBOUND_PAGE_URL}; this server cannot.`;
+      return `${said}Delivered by: ${outboundFeeds(record)}. That is changed at ${OUTBOUND_PAGE_URL}, not on this server.`;
     case "feed_name_mismatch":
-      return `${said}Ask your user which feed they mean; \`list_feeds\` shows them all. Do not swap the name to get the call through.`;
+      return `${said}The name and the id are of two different feeds, so it is not clear which one the user means: ask them. \`list_feeds\` shows them all.`;
     case "feed_not_found":
       return `${said}\`list_feeds\` shows the ones it has.`;
     case "feed_too_large":
@@ -193,12 +192,12 @@ function upstreamMessage(err: UpstreamError, context: ErrorContext): string {
   if (refusal) return refusal;
 
   if (context.signedIn && err.status === 401) {
-    return "Jobo no longer accepts this sign-in. Ask your user to sign in to this server again; the next call starts it.";
+    return "Jobo no longer accepts this sign-in. The user has to sign in to this server again; the next call starts it.";
   }
   if (context.signedIn && err.status === 403) {
     return (
       body.detail ??
-      `This sign-in was not given permission to run \`${context.tool}\`. Ask your user to sign in to this server again and allow it.`
+      `This sign-in was not given permission to run \`${context.tool}\`. The user can give it by signing in to this server again.`
     );
   }
   if (err.status === 401) {
@@ -259,8 +258,12 @@ export function toToolError(err: unknown, context: ErrorContext): ToolError {
     text =
       `The Jobo API answered HTTP ${err.status} with a body that is not JSON, so the lookup could not be read. ` +
       "That is a fault on the API's side, not in the request. Retry shortly; nothing was billed.";
+  } else if (err instanceof UpstreamUnreachableError) {
+    text = `Could not reach the Jobo API: ${err.message}`;
   } else {
-    text = `Could not reach the Jobo API: ${err instanceof Error ? err.message : String(err)}`;
+    // A fault in this server. The detail is for its log, not for the caller.
+    console.error(`${context.tool} failed:`, err);
+    text = `This server could not finish the call. That is a fault here, not in the request.${context.lookWith ? ` ${lookFirst(context.lookWith)}` : ""}`;
   }
   return { content: [{ type: "text", text }], isError: true };
 }

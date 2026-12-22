@@ -328,7 +328,8 @@ export function describeSearchFilters(): FilterContract {
       "Values are matched exactly: a value the index does not hold returns zero jobs, not an error. Look values " +
         "up with the tool named for the filter.",
       "Fixed values are lowercase on the way in (`remote`, `full-time`). A job comes back with display-cased " +
-        "values (`Remote`, `Full-time`), which are not valid filter input.",
+        "values (`Remote`, `Full-time`): those are for reading. `build_search_request` rewrites another spelling " +
+        "of a fixed value to the documented one, and says so.",
       "List filters match any of their values; different filters are combined with AND.",
       "The body's `queries` and `locations` are arrays: several queries are OR'd (prefix one with - to exclude " +
         "it), and a job in any of the locations matches.",
@@ -422,8 +423,10 @@ export function fixedVocabularies(): FixedVocabularies {
         : [];
     }),
     notes: [
-      "Send these values exactly as written: lowercase, with the hyphens. Jobs come back with display-cased " +
-        "values (`Remote`, `Full-time`), which are not valid filter input.",
+      "These spellings are the documented filter input: lowercase, with the hyphens. Jobs come back with display-cased " +
+        "values (`Remote`, `Full-time`), which are for reading. The API also understands common other spellings of " +
+        "work models, employment types and experience levels, but only the ones here are the contract. " +
+        "`build_search_request` rewrites another spelling to these, and says so.",
       "An `exclude_` filter takes the same values as the filter it excludes.",
       "The feed (`POST /api/jobs/feed`) spells the enum filters in the plural (`work_models`, `employment_types`, " +
         "`experience_levels`, `languages`) with the same values.",

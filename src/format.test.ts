@@ -190,7 +190,8 @@ describe("the contract tools' text", () => {
     assert.ok(text.includes("**company_sizes**: 1-10"));
     assert.ok(text.includes("- companies: `find_companies`"));
     assert.ok(text.includes("`find_filter_values` (facet skills)"));
-    assert.ok(text.includes("not valid filter input"));
+    // The API maps `Remote` and `On-site` to the documented values, so the text must not call them invalid.
+    assert.ok(text.includes("which are for reading") && !text.includes("not valid"), text);
   });
 
   it("describe_search_filters prints every filter with its body field", () => {

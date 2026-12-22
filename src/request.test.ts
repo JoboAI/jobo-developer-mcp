@@ -113,12 +113,22 @@ describe("build_search_request: the request", () => {
     assert.ok(result.cli_note?.includes("one --location"));
   });
 
-  it("puts fixed values in their canonical spelling", () => {
-    assert.deepEqual(built({ work_model: ["Remote", "On-Site"], employment_type: ["Full Time"], sort: "Discovered_Desc" }).request.body, {
-      work_models: ["remote", "onsite"],
+  it("puts fixed values in their documented spelling, and says which ones it changed", () => {
+    const result = built({ work_model: ["Remote", "On-Site", "hybrid"], employment_type: ["Full Time"], sort: "Discovered_Desc" });
+    assert.deepEqual(result.request.body, {
+      work_models: ["remote", "onsite", "hybrid"],
       employment_types: ["full-time"],
       sort: "discovered_desc",
     });
+    const wrote = result.warnings.filter((warning) => warning.message.startsWith("Wrote"));
+    assert.deepEqual(wrote.map((warning) => warning.field).sort(), ["employment_type", "sort", "work_model"]);
+    const model = wrote.find((warning) => warning.field === "work_model")!.message;
+    assert.ok(model.includes('"Remote" as "remote", "On-Site" as "onsite"') && !model.includes("hybrid"), model);
+  });
+
+  it("says nothing about a value that was already right", () => {
+    const { warnings } = built({ work_model: ["remote", "onsite"], employment_type: ["full-time"], sort: "discovered_desc" });
+    assert.ok(!warnings.some((warning) => warning.message.startsWith("Wrote")));
   });
 
   it("never claims to have sent anything, and says what sending would cost", () => {

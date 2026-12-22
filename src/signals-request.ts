@@ -21,6 +21,7 @@ import { PUBLIC_API_URL } from "./contract.js";
 import {
   API_KEY_HEADER_VALUE,
   canonical,
+  rewritten,
   nearest,
   parseTimestamp,
   powerShellQuote,
@@ -185,6 +186,8 @@ function checkList(filter: SignalFilterDescriptor, value: unknown, out: Checked)
         accepted.push(match);
       }
     }
+    const options = filter.options;
+    out.warnings.push(...rewritten(field, values, (entry) => canonical(entry, options)));
   }
 
   // Rules the API enforces beyond the contract (HiringSignalsController).
@@ -408,6 +411,7 @@ export function buildSignalsRequest(input: Record<string, unknown>): SignalsBuil
           `Valid values: ${SIGNAL_SORTS.join(", ")}. The API answers any other value with a 400 naming \`sort\`.`,
       });
     } else {
+      out.warnings.push(...rewritten("sort", [rawSort as string], () => match));
       sort = match;
       // The default is what the API does without it: leave it out, as core's `toSignalsQuery` does.
       if (match !== SIGNAL_DEFAULT_SORT) out.query.sort = match;

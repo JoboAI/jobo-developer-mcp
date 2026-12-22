@@ -1,8 +1,8 @@
 /**
  * The managed-company tools' answers: what the API returns, and the text an
- * agent reads. Every text ends in what to do next, because that is where an
- * agent would otherwise guess: which rows to show the user, which are free, and
- * the exact total a request has to carry.
+ * agent reads. Every text ends in what can follow and what that needs, because
+ * that is where an agent would otherwise guess: which rows are the user's pick,
+ * which are free, and the exact total a request has to carry.
  *
  * Company names, websites and links come from the catalog and from the user's
  * own list. They are printed as data on their own line.
@@ -108,38 +108,46 @@ export function renderMatchRow(row: CompanyMatch): string {
   ].join("\n");
 }
 
+/** What a company in the Managed Feed can cost beyond any fee, whichever way it got there. */
+const DELIVERED_TOO =
+  "An outbound feed that delivers the Managed Feed, or a saved feed based on it, also sends the jobs of a company that is added, and " +
+  "the ones new to the account are billed.";
+
 export function renderMatches(match: MatchResponse): string {
   const has = (status: string): boolean => (match.counts[status] ?? 0) > 0;
   const next: string[] = [];
   if (has("matched")) {
-    next.push("`matched`: in the catalog. Add with `add_companies` and the ids above. Free.");
+    next.push("`matched`: in the catalog. `add_companies` adds them with the ids above, at no fee.");
   }
   if (has("choose")) {
-    next.push("`choose`: show your user the companies listed and let them pick. Do not pick for them. Adding one is free.");
+    next.push("`choose`: several companies fit, and only the user knows which one they mean. Adding it has no fee.");
   }
   if (has("needs_website") || has("invalid")) {
-    next.push("`needs_website` and `invalid`: ask your user for the website or careers page. Do not guess one from the name.");
+    next.push("`needs_website` and `invalid`: these need the company's real website or careers page, from the user.");
   }
   if (match.can_request_count > 0) {
     next.push(
       `\`not_found\`: ${companies(match.can_request_count)} can be requested, at ${cost(match.new_company_fee_credits)} each and only ` +
-        `for those that get added: at most ${cost(match.max_cost_credits)}. The balance is ${cost(match.balance_credits)}. Show your ` +
-        "user the companies and this total, and wait for their yes. Then call `request_new_companies` with " +
+        `for those that get added: at most ${cost(match.max_cost_credits)}. The balance is ${cost(match.balance_credits)}. ` +
+        "Show the user the companies and this total, and wait for their yes. `request_new_companies` takes it as " +
         `\`accepted_max_cost_credits: ${match.max_cost_credits}\`; for fewer companies, ${match.new_company_fee_credits} times their number.`,
     );
     if (match.results.some((row) => row.can_request && row.companies.length > 0)) {
-      next.push("Some `not_found` rows list companies already in the catalog. Ask your user about those first: adding one is free.");
+      next.push("Some `not_found` rows list companies already in the catalog that may be the one meant. Adding one of those has no fee.");
     }
     if (match.balance_credits < match.max_cost_credits) {
-      next.push("The balance does not cover that total. Your user can top up in the Jobo portal, or request fewer companies.");
+      next.push("The balance does not cover that total. A request for fewer companies costs less.");
     }
+  }
+  if (has("matched") || has("choose") || match.can_request_count > 0) {
+    next.push(`Beyond the fee: ${DELIVERED_TOO.charAt(0).toLowerCase()}${DELIVERED_TOO.slice(1)}`);
   }
   const counts = Object.entries(match.counts).map(([status, n]) => `${number(n)} ${status}`).join(", ");
   return [
     `Matched ${companies(match.results.length)}: ${counts}. Nothing was added, requested or charged.`,
     "",
     ...match.results.map(renderMatchRow),
-    ...(next.length > 0 ? ["", "Next:", ...next.map((line) => `- ${line}`)] : []),
+    ...(next.length > 0 ? ["", "What each status means here:", ...next.map((line) => `- ${line}`)] : []),
   ].join("\n");
 }
 
@@ -150,7 +158,10 @@ export function renderAdded(result: AddResponse): string {
     lines.push("", "Already there:");
     for (const company of result.already_added) lines.push(`- ${describeCompany({ ...company, added: false })}`);
   }
-  lines.push("", "Read their jobs with `POST /api/jobs/feed/managed`. Those jobs are billed like any other feed job.");
+  lines.push(
+    "",
+    `\`POST /api/jobs/feed/managed\` reads their jobs, billed like any other feed job. ${DELIVERED_TOO}`,
+  );
   return lines.join("\n");
 }
 
@@ -169,11 +180,11 @@ function renderRequestLine(request: CompanyRequest): string {
 
 export function renderRequested(result: RequestResponse): string {
   return [
-    `Requested ${companies(result.request.company_count)}. It costs at most ${cost(result.max_cost_credits)}, and only for companies that get added.`,
+    `Requested ${companies(result.request.company_count)}. The fee is at most ${cost(result.max_cost_credits)}, and only for companies that get added. ${DELIVERED_TOO}`,
     renderRequestLine(result.request),
     "",
-    `Next: tell your user the request is in and that Jobo reviews each new job board before adding it, so it is not instant. ` +
-      `Check it later with \`check_company_requests\` and request_id "${result.request.id}". Do not wait in a loop, and do not send this request again.`,
+    `The request is in. Jobo reviews each new job board before adding it, so it is not instant. \`check_company_requests\` with request_id ` +
+      `"${result.request.id}" shows how it is doing. The same companies are refused while this request is open, so it does not need to be sent again.`,
   ].join("\n");
 }
 
@@ -183,7 +194,7 @@ export function renderRequestList(result: RequestListResponse): string {
     `The account's latest ${plural(result.requests.length, "request", `${number(result.requests.length)} requests`)}, newest first:`,
     ...result.requests.map((request) => `- ${renderRequestLine(request)}`),
     "",
-    "Pass a `request_id` to see each company in it.",
+    "With a `request_id`, this tool shows each company in it.",
   ].join("\n");
 }
 
@@ -195,7 +206,7 @@ export function renderRequestDetail(result: RequestDetailResponse): string {
     lines.push(`- ${row.input} → ${row.status}. ${sentence(row.reason)}${company}${charged}`);
   }
   if (result.next_after != null) {
-    lines.push("", `More companies follow: call again with \`after: ${result.next_after}\`.`);
+    lines.push("", `More companies follow, from \`after: ${result.next_after}\`.`);
   }
   return lines.join("\n");
 }

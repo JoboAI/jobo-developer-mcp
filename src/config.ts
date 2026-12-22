@@ -44,8 +44,5 @@ export const RESOURCE_METADATA_URL = `${PUBLIC_URL}/.well-known/oauth-protected-
 /** Sent upstream as `User-Agent`. Local mode says so, to tell the two apart in the API's logs. */
 export const USER_AGENT = `jobo-developer-mcp/${SERVER_VERSION}${STDIO ? " (stdio)" : ""}`;
 
-/** The job-search server: where an assistant searches jobs. Named in the instructions so an agent does not look for search here. */
-export const JOB_SEARCH_MCP_URL = "https://jobs-mcp.jobo.world/mcp";
-
 /** 2026-07-28 first, then every 2025-era revision the legacy fallback answers. */
 export const PROTOCOL_VERSIONS: readonly string[] = ["2026-07-28", ...SUPPORTED_PROTOCOL_VERSIONS];

@@ -13,7 +13,8 @@ and never reads a signal.
 - **Auth:** sign in with your Jobo account (OAuth 2.1), which runs every tool. A Jobo API key sent as
   `Authorization: Bearer <key>` runs the three `find_` lookups only. Five tools need neither.
 - **Cost:** the tools are free, with one exception: each new company `request_new_companies` gets added costs a
-  fee, after the user accepted the total. No tool calls an endpoint that bills for jobs or signals, and a
+  fee, after the user accepted the total. An outbound feed that delivers the Managed Feed or a saved feed also
+  delivers, and bills, the new jobs that a company or a changed condition brings into it. No tool calls an endpoint that bills for jobs or signals, and a
   test fails if one ever does.
 
 ## Which Jobo MCP server is this?
@@ -125,9 +126,9 @@ Sign-in only, permission `managed:write`.
 
 | Tool | Changes | What it does |
 | --- | --- | --- |
-| `match_companies` | nothing | Up to 100 companies, by website or careers page → one status each: `matched`, `already_added`, `already_requested`, `choose`, `not_found`, `needs_website`, `duplicate` or `invalid`, and the most the rest can cost. A name alone never matches. |
-| `add_companies` | the Managed Feed | Adds companies the catalog has, by the ids `match_companies` returned. Free. One unknown id refuses the call; adding a company twice changes nothing. |
-| `request_new_companies` | the Managed Feed, **paid** | Up to 50 companies the catalog does not have. `accepted_max_cost_credits` has to be exactly the number of companies times the fee, or the call is refused. Charged per company added after review. |
+| `match_companies` | nothing | Up to 100 companies, by website or careers page → one status each: `matched`, `already_added`, `already_requested`, `choose`, `not_found`, `needs_website`, `duplicate` or `invalid`, and the most the fee for the rest can be. A name alone never matches. |
+| `add_companies` | the Managed Feed | Adds companies the catalog has, by the ids `match_companies` returned. The call is free; an outbound feed that delivers the Managed Feed then sends these companies' jobs too, and bills the new ones. One unknown id refuses the call; adding a company twice changes nothing. |
+| `request_new_companies` | the Managed Feed, **paid** | Up to 50 companies the catalog does not have. `accepted_max_cost_credits` has to be exactly the number of companies times the fee, or the call is refused. Charged per company added after review. An outbound feed that delivers the Managed Feed then sends the added companies' jobs too, and bills the new ones. |
 | `check_company_requests` | nothing | The latest requests, or one with every company in it: `looking`, `in_review`, `added` or `not_added`, with the reason. |
 
 ### Saved feeds
@@ -137,19 +138,34 @@ Sign-in only, permission `feeds:write`. These are the feeds of the account's Fee
 | Tool | Changes | What it does |
 | --- | --- | --- |
 | `list_feeds`, `get_feed` | nothing | The account's feeds, or one with its conditions, excluded companies, revision and the outbound feeds that deliver it. |
-| `preview_feed` | nothing | Live jobs a feed holds, with a few of them: for conditions not saved yet, or for a saved feed. |
+| `preview_feed` | nothing | Live jobs a feed holds, with a few of them: for conditions not saved yet, or for a saved feed. Each sample shows the place that fits, how many more the job lists, and its work model. |
 | `create_feed` | adds a feed | Name, base (`all` or `managed`), conditions, excluded companies. |
 | `update_feed` | a feed | Only what is sent changes; `conditions` replaces the whole list. Takes the `revision` read, so a change made elsewhere in between is not overwritten. |
 | `delete_feed` | removes a feed | Takes the id, the revision and the exact name. No undo. |
 
 A condition is `{field, op, values}` (`locations` for `job.location`). The fields, their operators and where
-their values come from are in the tools' input schema, generated from `src/feeds.ts`. The API checks every
-value against what live jobs have and refuses one that none has, with the closest ones that exist.
+their values come from are in the tools' input schema, generated from `src/feeds.ts`. The API checks
+every value but places and refuses one it does not know. ATS sources, industries, categories and occupations are checked
+against what live jobs have, and the refusal names the closest ones, if there are any. Work models, languages, sizes and the like
+are checked against a fixed list.
+
+Places are not checked, because a real place can have no live job today. How `job.location` matches:
+
+- A job fits when any one of its places fits as a whole. One listed in Jakarta and Copenhagen fits both, so a
+  preview for Jakarta counts Denmark among its countries. That is the job's other place, not a wrong match.
+- `region` beside a `city` narrows it in the US, Canada and Australia only. Elsewhere the city and country decide.
+- The country `Remote` alone means jobs with the remote work model.
+- `job.work_model` is the job's own, not one place's. A job that states none is in no `in` count, so remote,
+  hybrid and onsite can add up to less than the total.
 
 When an outbound feed delivers a feed, changing its jobs makes that outbound feed send everything again and
 bills the jobs new to the account. `update_feed` is refused with that explanation until `accept_resend` is
 sent, and `delete_feed` is refused altogether. `delete_feed` and `request_new_companies` also carry
 `anthropic/requiresUserInteraction`, which makes Claude Code ask before every call.
+
+Every tool sets `readOnlyHint`, `destructiveHint` and `openWorldHint` itself. Destructive are `update_feed` and
+`delete_feed`, which overwrite and remove, and also `add_companies` and `request_new_companies`, because what they
+start (a delivery, a charge) cannot be taken back with a tool. `src/server.test.ts` lists all of them.
 
 A call that changes the account is sent once and never retried. If its answer is lost, the error says it may
 have gone through and which tool shows whether it did.
@@ -244,7 +260,8 @@ when the copy drifts from `../contracts/signals.json`.
 ## What costs money
 
 On this server, only `request_new_companies`: the fee `match_companies` reports, for each company that is added after
-review. In the API it describes:
+review. What an added company or a changed feed can cost after that is under [Saved feeds](#saved-feeds): an outbound
+feed delivers and bills the jobs new to the account. In the API it describes:
 
 | Call | Cost |
 | --- | --- |
@@ -256,8 +273,8 @@ review. In the API it describes:
 
 The current published rates are on [Billing](https://jobo.world/docs/billing). The server writes no price
 into its instructions or results: the API charges by the account's pricing and plan, which it cannot see.
-The server's instructions tell the agent the same, and tell it not to run a command `build_search_request`
-or `build_signals_request` returns unless the user wants it run.
+The server's instructions tell the agent the same, and tell it to get the user's yes before it runs a command
+`build_search_request` or `build_signals_request` returns.
 
 ### The billed-endpoint guard
 

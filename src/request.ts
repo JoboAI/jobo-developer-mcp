@@ -119,6 +119,21 @@ export function canonical(input: string, candidates: readonly string[]): string 
   return loose.length === 1 ? loose[0] : undefined;
 }
 
+/**
+ * Says that a value goes out in another spelling than it was given in. The request
+ * is right either way; without this a caller learns a spelling that is not the
+ * documented one and carries it into their own code.
+ */
+export function rewritten(field: string, given: readonly string[], documented: (entry: string) => string | undefined): Finding[] {
+  const changed = given.flatMap((entry) => {
+    const match = documented(entry);
+    return match === undefined || match === entry ? [] : [`"${entry}" as "${match}"`];
+  });
+  return changed.length === 0
+    ? []
+    : [{ field, message: `Wrote ${changed.join(", ")}: the documented spelling, and the one to use in code that builds this request itself.` }];
+}
+
 /** The candidate closest to `input`, when it is close enough to be what was meant. */
 export function nearest(input: string, candidates: readonly string[]): string | undefined {
   const wanted = squash(input);
@@ -277,6 +292,7 @@ function checkList(filter: FilterDescriptor, value: unknown, out: Checked): void
         accepted.push(match);
       }
     }
+    out.warnings.push(...rewritten(field, values, (entry) => canonical(entry, options)));
     out.filters[field] = accepted;
     return;
   }
@@ -304,6 +320,7 @@ function checkList(filter: FilterDescriptor, value: unknown, out: Checked): void
         message: `${quoted(odd)} ${odd.length > 1 ? "are" : "is"} not among the known values (${options.join(", ")}). Values are matched exactly, so an unknown one matches nothing.`,
       });
     }
+    out.warnings.push(...rewritten(field, values, (entry) => canonical(entry, options)));
     out.filters[field] = known;
     return;
   }
@@ -372,6 +389,7 @@ function checkFilter(filter: FilterDescriptor, value: unknown, out: Checked): vo
         });
         return;
       }
+      out.warnings.push(...rewritten(field, [value as string], () => match));
       out.filters[field] = match;
       return;
     }
@@ -459,6 +477,7 @@ function checkNameList(
     const message = `Unknown ${odd.length > 1 ? "values" : "value"} ${quoted(odd)}. Known values: ${known.join(", ")}.`;
     (strict ? out.errors : out.warnings).push({ field, message });
   }
+  out.warnings.push(...rewritten(field, values, (entry) => canonical(entry, known)));
   return names;
 }
 
