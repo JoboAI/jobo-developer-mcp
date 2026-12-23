@@ -123,11 +123,19 @@ It cannot read signals either.
 
 Sign-in only, permission `managed:write`.
 
+You can start matching with a careers link. A name helps identify the company. **Every new company request requires
+the employer's own website.** If a browser is available, use it to find or verify the official site, check the employer
+and region, and follow its careers link to confirm any public job board. If the identity or website is unclear, ask
+the user and skip that row until confirmed. Never guess a domain or use a recruiting platform as the company website.
+
+Run `match_companies` again after correcting any links. Show the user the companies and links marked `can_request`
+and get their confirmation before submitting. A request cannot be undone.
+
 | Tool | Changes | What it does |
 | --- | --- | --- |
 | `match_companies` | nothing | Up to 100 companies, by website or careers page → one status each: `matched`, `already_added`, `already_requested`, `choose`, `not_found`, `needs_website`, `duplicate` (a new company listed twice; one the catalog has keeps its own status on every row) or `invalid`. `delivery` says what outbound feeds would bill if the `matched` ones are added, or is null when that is nothing. A name alone never matches. |
 | `add_companies` | the Managed Feed | Adds up to 500 companies the catalog has, by the ids `match_companies` returned. The call has no fee. When an outbound feed would bill for these companies' jobs, it is refused until `accept_delivery_billing` is sent. One unknown id refuses the call; adding a company twice changes nothing. |
-| `request_new_companies` | the Managed Feed | Up to 50 companies the catalog does not have, at no fee. Jobo reviews each one before adding it. `accepted_max_cost_credits` can be left out; it is for an API that sets a fee, which then refuses any total but its own. An outbound feed that delivers the Managed Feed then sends the added companies' jobs too, and bills the new ones. |
+| `request_new_companies` | the Managed Feed | Up to 50 companies at no fee. Each row takes the verified `website` and an optional public `careers_url`. Omit `accepted_max_cost_credits` for free requests. Jobo reviews each new board and adds approved companies automatically. An outbound feed that delivers the Managed Feed then sends the added companies' jobs too, and bills the new ones. |
 | `check_company_requests` | nothing | The latest requests, or one with every company in it: `looking`, `in_review`, `added` or `not_added`, with the reason. |
 
 Adding companies bills jobs when a running outbound feed delivers the Managed Feed, or a saved feed based on it, unless

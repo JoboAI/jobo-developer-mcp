@@ -13,6 +13,9 @@
 
 ### Changed
 
+- **New company requests require the employer's own `website`.** A `careers_url` is optional. Agents can still match
+  existing companies by careers link. The Claude Code and Codex guides tell agents to verify the employer and links
+  with a browser when available and show the proposed requests for confirmation.
 - **Requesting a new company is free.** Jobo dropped the fee on 2026-12-23. `request_new_companies` no longer needs
   `accepted_max_cost_credits`, and neither its texts nor the answers of `match_companies` name a price. If the API ever
   reports a fee, the answers show it and the total has to be sent, as before.
@@ -31,7 +34,7 @@
   now names each such value. Only the case of a language or country code is still corrected silently. `list_filters` no longer calls the display values invalid: the API understands
   them, but only the lowercase ones are documented.
 - **Tool descriptions and instructions state facts.** They say what a tool does, what it changes, what it
-  costs and what the API refuses. Apart from how to fill in a parameter, they still tell the model one thing: to get the
+  costs and what the API refuses. They tell the model to get the
   user's yes before a request for new companies, a re-send or a delete, before it adds companies whose jobs an outbound feed may bill,
   and before it runs a billed command. The instructions name no other server, and an
   answer about a low balance no longer links to a page that sells credits.

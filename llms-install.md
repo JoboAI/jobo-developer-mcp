@@ -84,5 +84,14 @@ has the same reach as an API key.
 3. Call `find_companies` with `{"q": "stripe"}`. It returns companies with their ids.
 4. Signed in, call `list_feeds`. It returns the developer's saved feeds, or says there are none.
 
-If a tool answers that it needs a sign-in or a key, the error text says what to do. No tool call has a fee, but
-a request made with `request_new_companies` cannot be taken back: never call it before the developer has said yes to the companies.
+If a tool answers that it needs a sign-in or a key, the error text says what to do.
+
+## Requesting a new company
+
+Use `match_companies` first. You can start with a careers link, but each `request_new_companies` row requires the
+employer's own `website`. If you have a browser, use it to research the employer and verify the official site.
+Follow its careers link to check that any optional `careers_url` is the right public job board. Never guess.
+Ask the developer about uncertain rows and leave them out until resolved.
+
+Recheck corrected rows with `match_companies`. Show the developer the proposed companies and links marked
+`can_request` and wait for confirmation. Requests are free and cannot be withdrawn.

@@ -69,7 +69,7 @@ const HINTS: Record<string, [boolean, boolean, boolean, boolean]> = {
   match_companies: [true, false, true, false],
   // No fee, but an outbound feed then delivers and bills the added companies' jobs.
   add_companies: [false, true, true, false],
-  // A charge no tool takes back, for companies Jobo looks up on the web.
+  // A request no tool takes back, for companies Jobo looks up on the web.
   request_new_companies: [false, true, false, true],
   check_company_requests: [true, false, true, false],
   list_feeds: [true, false, true, false],
@@ -478,6 +478,7 @@ describe("the developer MCP server", () => {
         "ten times the price of a job",
         "a signal read again is billed again",
         "Neither has a fee",
+        "Before asking for confirmation, use a browser if available",
         "no call is charged itself, but an outbound feed that delivers the Managed Feed or a saved feed",
         "for `request_new_companies`, to the companies being requested",
         "for `add_companies`, to those companies being added and what an outbound feed then bills (one yes covers a whole list)",
@@ -497,12 +498,12 @@ describe("the developer MCP server", () => {
     });
 
     // Both directories refuse a tool that steers the model or points it at another
-    // server, and OpenAI's refuses one that sells credits. Asking for the user's yes is
-    // the one order a text may give, and the next test holds them to it. This finds the phrases
+    // server, and OpenAI's refuses one that sells credits. Instructions here are limited
+    // to verifying inputs and getting the user's yes. This finds the phrases
     // that did so before. It does not prove that a text complies: the billing docs
     // it links to explain how to top up, one link further on, and whether that is
     // allowed is OpenAI's to say (MCP-DISTRIBUTION.md).
-    it("orders the model about nothing but the user's yes, names no other server and links straight to nothing for sale", async () => {
+    it("limits instructions to verifying inputs and consent, names no other server and links straight to nothing for sale", async () => {
       const { result } = await rpc(await modern("tools/list"));
       const { instructions } = (await rpc(await legacy(INITIALIZE, BEARER))).result;
       const texts: [string, string][] = [["instructions", instructions]];
@@ -518,7 +519,8 @@ describe("the developer MCP server", () => {
       }
       // Sentences that may use the phrases below, word for word. An order put another way is not caught.
       const allowed = [
-        "No tool takes a request back: before calling, show the user the companies and get their yes to them in the chat.",
+        "If unsure, leave the row out and ask the user for the correct details instead of guessing.",
+        "No tool takes a request back. Before calling, show the user the companies and verified links and get their yes in the chat.",
         "Before calling, tell the user the feed's name and what it holds, and get their yes to deleting that feed in the chat: a request to tidy up is not a yes to each feed.",
         "Get the user's yes in the chat before a call that can cost money or cannot be undone:",
         "Never state a yes the user did not give.",
@@ -543,7 +545,7 @@ describe("the developer MCP server", () => {
         const tool = result.tools.find((entry: any) => entry.name === name);
         return `${tool.description} ${JSON.stringify(tool.inputSchema)}`;
       };
-      assert.match(text("request_new_companies"), /There is no fee.*before calling, show the user the companies and get their yes to them in the chat/);
+      assert.match(text("request_new_companies"), /There is no fee.*Before calling, show the user the companies and verified links and get their yes in the chat/);
       assert.doesNotMatch(text("request_new_companies"), /COSTS MONEY|\(paid\)|is charged/i);
       assert.match(text("delete_feed"), /Before calling, tell the user .* get their yes to deleting that feed in the chat/);
       assert.match(text("add_companies"), /refused without `accept_delivery_billing`/);
@@ -885,11 +887,29 @@ describe("the developer MCP server", () => {
   // ── The account's companies ────────────────────────────────────────────────
 
   describe("the company tools", () => {
+    it("publishes the website requirement only for new requests, with verification before consent", async () => {
+      const { result } = await rpc(await modern("tools/list"));
+      const tool = (name: string) => result.tools.find((entry: { name: string }) => entry.name === name);
+      const lookup = tool("match_companies");
+      const submit = tool("request_new_companies");
+      assert.deepEqual(lookup.inputSchema.properties.companies.items.required ?? [], []);
+      const row = submit.inputSchema.properties.companies.items;
+      assert.deepEqual(row.required, ["website"]);
+      assert.equal(row.properties.website.minLength, 1);
+      assert.ok(row.properties.careers_url);
+      for (const { description } of [lookup, submit]) {
+        assert.match(description, /Before asking for confirmation, use a browser if available to verify the employer's identity and website/);
+        assert.match(description, /Follow the site's Careers link to check any `careers_url`/);
+        assert.match(description, /ask the user for the correct details instead of guessing/);
+      }
+    });
+
     it("match_companies says that a request is free, and to ask first", async () => {
       const result = await call("match_companies", CALLS.match_companies![0]!, SIGNED_IN);
       assert.deepEqual(seen[0]?.body, CALLS.match_companies![0]);
       assert.ok(result.text.includes(`Lumen (lumen.example, DE, https://jobs.lumen.example) · id ${COMPANY}`), result.text);
       assert.ok(result.text.includes("1 company can be requested with `request_new_companies`, at no fee"), result.text);
+      assert.match(result.text, /use a browser if available.*\n.*verified links and wait for their yes/);
       assert.ok(result.text.includes("wait for their yes"), result.text);
       assert.ok(!/0 credits|US\$0\.00|accepted_max_cost_credits|balance/.test(result.text), result.text);
       assert.equal(result.text.split("the ones new to the account are billed").length, 2, "what it can lead to, said once");
@@ -902,6 +922,43 @@ describe("the developer MCP server", () => {
         status: 200,
         body: { ...(ACCOUNT_ROUTES["POST /api/mcp/managed-companies/match"] as object), delivery, ...over },
       });
+
+    it("keeps lookups flexible and never offers a careers-only row from an older API for submission", async () => {
+      const args = { companies: [
+        { name: "Lumen" }, { careers_url: "https://jobs.lever.co/lumen" },
+        { careers_url: "https://jobs.lever.co/acme" }, { website: "other.com" },
+      ] };
+      const results = args.companies.map((company, index) => ({
+        row: index + 1, name: null, website: null, careers_url: null, ...company,
+        status: ["choose", "matched", "not_found", "not_found"][index],
+        can_request: index >= 2, companies: index < 2 ? [lumen] : [], reason: "Catalog result",
+      }));
+      matchWith(null, {
+        results, counts: { choose: 1, matched: 1, not_found: 2 }, can_request_count: 2,
+        new_company_fee_credits: 500, max_cost_credits: 1000, max_cost_usd: 1,
+      });
+      const answer = await call("match_companies", args, SIGNED_IN);
+      assert.deepEqual(seen[0]?.body, args);
+      assert.deepEqual(answer.structured.counts, { choose: 1, matched: 1, needs_website: 1, not_found: 1 });
+      assert.equal(answer.structured.results[2].can_request, false);
+      assert.equal(answer.structured.results[2].status, "needs_website");
+      assert.equal(answer.structured.can_request_count, 1);
+      assert.equal(answer.structured.max_cost_credits, 500);
+      assert.equal(answer.structured.max_cost_usd, 0.5);
+      assert.match(answer.text, /3\. https:\/\/jobs\.lever\.co\/acme → needs_website/);
+      assert.match(answer.text, /1 company can be requested, at 500 credits/);
+    });
+
+    it("explains how to research a missing website even when no companies can be requested yet", async () => {
+      const args = { companies: [{ careers_url: "https://jobs.lever.co/acme" }] };
+      matchWith(null, {
+        results: [{ ...args.companies[0], row: 1, status: "needs_website", reason: "Website missing", can_request: false, companies: [] }],
+        counts: { needs_website: 1 }, can_request_count: 0,
+      });
+      const answer = await call("match_companies", args, SIGNED_IN);
+      assert.match(answer.text, /official website.*use a browser if available.*Run `match_companies` again/);
+      assert.doesNotMatch(answer.text, /can be requested/);
+    });
 
     it("shows a fee and asks for a yes to the total if the API ever reports one", async () => {
       matchWith(null, { new_company_fee_credits: 500, max_cost_credits: 500, max_cost_usd: 0.5 });
@@ -990,11 +1047,21 @@ describe("the developer MCP server", () => {
         ["add_companies", { company_ids: [COMPANY], accept_delivery_billing: "yes" }],
         ["add_companies", { company_ids: [COMPANY], accept_billing: true }],
         ["request_new_companies", { companies: [{ website: "acme.com", name: "Acme" }], accepted_max_cost_credits: 500 }],
+        ["request_new_companies", { companies: [{ careers_url: "https://jobs.lever.co/acme" }] }],
+        ["request_new_companies", { companies: [{ website: "  ", careers_url: "https://jobs.lever.co/acme" }] }],
+        ["request_new_companies", { companies: [{ website: "acme.com" }, { careers_url: "https://jobs.lever.co/acme" }] }],
         ["request_new_companies", { companies: [{ website: "acme.com" }], accepted_max_cost_credits: -1 }],
       ] as const) {
         assert.equal((await call(name, args, SIGNED_IN)).isError, true, JSON.stringify(args));
       }
       assert.deepEqual(seen, []);
+    });
+
+    it("allows an optional careers link alongside the required website", async () => {
+      const companies = [{ website: "acme.com", careers_url: "https://jobs.lever.co/acme" }];
+      const done = await call("request_new_companies", { companies }, SIGNED_IN);
+      assert.equal(done.isError, false, done.text);
+      assert.deepEqual(seen[0]?.body, { companies, accepted_max_cost_credits: 0 });
     });
 
     it("request_new_companies sends a request once, with a total of nothing, even when the answer is lost", async () => {

@@ -10,6 +10,13 @@
 
 import { sentence } from "./errors.js";
 
+/** A match only checks the catalog. The agent checks the employer before seeking consent. */
+export const VERIFY_COMPANY_WEBSITE =
+  "Each new company requires its official website. Before asking for confirmation, use a browser if available " +
+  "to verify the employer's identity and website. Follow the site's Careers link to check any `careers_url`. " +
+  "If unsure, leave the row out and ask the user for the correct details instead of guessing. " +
+  "Run `match_companies` again with any corrected links.";
+
 export interface Company {
   id: string;
   name: string;
@@ -52,6 +59,21 @@ export interface MatchResponse {
   balance_credits: number;
   /** Null when adding the `matched` companies bills nothing. */
   delivery?: Delivery | null;
+}
+
+/** Older APIs may offer a careers-only row for submission. Keep both forms of the answer consistent with the request schema. */
+export function requireRequestWebsites(match: MatchResponse): MatchResponse {
+  if (!match.results.some((row) => row.can_request && !row.website?.trim())) return match;
+  const results = match.results.map((row) =>
+    row.can_request && !row.website?.trim()
+      ? { ...row, can_request: false, status: "needs_website", reason: "A new request requires the employer's official website." }
+      : row,
+  );
+  const counts: Record<string, number> = {};
+  for (const row of results) counts[row.status] = (counts[row.status] ?? 0) + 1;
+  const can_request_count = results.filter((row) => row.can_request).length;
+  const max_cost_credits = can_request_count * match.new_company_fee_credits;
+  return { ...match, results, counts, can_request_count, max_cost_credits, max_cost_usd: max_cost_credits / 1000 };
 }
 
 export interface AddResponse {
@@ -178,7 +200,10 @@ export function renderMatches(match: MatchResponse): string {
     next.push("`choose`: several companies fit, and only the user knows which one they mean. Adding it has no fee.");
   }
   if (has("needs_website") || has("invalid")) {
-    next.push("`needs_website` and `invalid`: these need the company's real website or careers page, from the user.");
+    next.push("`needs_website` and `invalid`: check the links and match again with the company's own website. A job board or social profile cannot replace it.");
+  }
+  if (has("needs_website") || has("invalid") || match.can_request_count > 0) {
+    next.push(VERIFY_COMPANY_WEBSITE);
   }
   if (match.can_request_count > 0) {
     const fee = match.new_company_fee_credits > 0;
@@ -186,10 +211,10 @@ export function renderMatches(match: MatchResponse): string {
       fee
         ? `\`not_found\`: ${companies(match.can_request_count)} can be requested, at ${cost(match.new_company_fee_credits)} each and only ` +
           `for those that get added: at most ${cost(match.max_cost_credits)}. The balance is ${cost(match.balance_credits)}. ` +
-          "Show the user the companies and this total, and wait for their yes. `request_new_companies` takes it as " +
+          "Show the user the companies, verified links and this total, and wait for their yes. `request_new_companies` takes it as " +
           `\`accepted_max_cost_credits: ${match.max_cost_credits}\`; for fewer companies, ${match.new_company_fee_credits} times their number.`
         : `\`not_found\`: ${companies(match.can_request_count)} can be requested with \`request_new_companies\`, at no fee. ` +
-          "Show the user the companies and wait for their yes: no tool takes a request back.",
+          "Show the user the companies and verified links and wait for their yes. No tool takes a request back.",
     );
     if (match.results.some((row) => row.can_request && row.companies.length > 0)) {
       next.push("Some `not_found` rows list companies already in the catalog that may be the one meant. Adding one of those has no fee.");

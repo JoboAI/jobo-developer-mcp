@@ -8,7 +8,7 @@ It works for developers with a [Jobo](https://jobo.world) account who build on t
 
 - **Looks values up.** Company ids, occupation ids, places, and the values that each filter accepts.
 - **Builds checked requests.** Give it filters and it returns the method, URL, headers and body for job search or Hiring Signals, or says which filter is wrong. It does not send the request.
-- **Fills your Managed Feed.** It matches a list of companies with Jobo, adds the ones Jobo has, and can request the ones it does not have yet.
+- **Fills your Managed Feed.** It matches companies by website or careers page and adds the ones Jobo has. Each new company request needs the employer's official website. The agent uses a browser when available to verify the employer and any careers link, then asks you to confirm before submitting.
 - **Manages saved feeds.** It previews, creates, changes and deletes saved job feeds.
 
 Two skills tell Claude Code how to do this in the right order: one for writing API code, one for companies and feeds. Answers are text and structured data. There is no embedded interface.
