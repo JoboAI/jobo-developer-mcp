@@ -619,7 +619,7 @@ export function buildServer(): McpServer {
           .string()
           .optional()
           .describe(
-            "For occupations, words of the role name ('nurse', 'backend developer'). For the other facets, the " +
+            "For occupations, words of the role name ('nurse', 'backend engineer'). For the other facets, the " +
               "start of a value ('pyth', 'soft'). Leave out for the most common values.",
           ),
         limit: z
@@ -828,8 +828,8 @@ export function buildServer(): McpServer {
         "For when the user wants companies in their Managed Feed: it returns the ids `add_companies` takes and marks the " +
         "rows `request_new_companies` takes. Each row gets one status: `matched` (in the catalog), `already_added`, " +
         "`already_requested`, `choose` (several companies fit, or only a name was given, so it is the user's pick), " +
-        "`not_found` (not in the catalog; `can_request` says whether it can be requested), `needs_website`, `duplicate` or " +
-        "`invalid`. A name alone never gives `matched`: that takes the company's real website or careers page. The result " +
+        "`not_found` (not in the catalog; `can_request` says whether it can be requested), `needs_website`, `duplicate` (a new " +
+        "company listed twice; one the catalog has keeps its own status on every row) or `invalid`. A name alone never gives `matched`: that takes the company's real website or careers page. The result " +
         "states the most the fee can be for the rows that can be requested, and in `delivery` what outbound feeds would bill for the " +
         `\`matched\` ones (null when that is nothing). A longer list takes several calls, and the totals add up. ${SIGNED_IN}`,
       inputSchema: z.strictObject({

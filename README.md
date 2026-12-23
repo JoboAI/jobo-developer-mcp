@@ -126,7 +126,7 @@ Sign-in only, permission `managed:write`.
 
 | Tool | Changes | What it does |
 | --- | --- | --- |
-| `match_companies` | nothing | Up to 100 companies, by website or careers page → one status each: `matched`, `already_added`, `already_requested`, `choose`, `not_found`, `needs_website`, `duplicate` or `invalid`, and the most the fee for the rest can be. `delivery` says what outbound feeds would bill if the `matched` ones are added, or is null when that is nothing. A name alone never matches. |
+| `match_companies` | nothing | Up to 100 companies, by website or careers page → one status each: `matched`, `already_added`, `already_requested`, `choose`, `not_found`, `needs_website`, `duplicate` (a new company listed twice; one the catalog has keeps its own status on every row) or `invalid`, and the most the fee for the rest can be. `delivery` says what outbound feeds would bill if the `matched` ones are added, or is null when that is nothing. A name alone never matches. |
 | `add_companies` | the Managed Feed | Adds up to 500 companies the catalog has, by the ids `match_companies` returned. The call has no fee. When an outbound feed would bill for these companies' jobs, it is refused until `accept_delivery_billing` is sent. One unknown id refuses the call; adding a company twice changes nothing. |
 | `request_new_companies` | the Managed Feed, **paid** | Up to 50 companies the catalog does not have. `accepted_max_cost_credits` has to be exactly the number of companies times the fee, or the call is refused. Charged per company added after review. An outbound feed that delivers the Managed Feed then sends the added companies' jobs too, and bills the new ones. |
 | `check_company_requests` | nothing | The latest requests, or one with every company in it: `looking`, `in_review`, `added` or `not_added`, with the reason. |
@@ -413,6 +413,12 @@ From a checkout: `npm ci && npm run build && node dist/index.js --stdio`.
 | `server.json` | The MCP Registry | The manifest: the hosted endpoint, and the npm package's two ways to run (HTTP and `--stdio`). |
 | `glama.json` | Glama | Names the GitHub accounts that may manage a Glama listing of this repository, because it belongs to an organization. |
 | `llms-install.md` | Coding agents, Cline's marketplace | Install steps written for an agent to follow. |
+| `plugins/claude-code/` | Claude Code | The **Jobo Dev MCP** plugin: this server's address and two skills. The folder is a marketplace that Claude Code can add. |
+| `plugins/codex/` | Codex, ChatGPT | The **Jobo Dev** plugin: the same, for Codex. `submission/mcp.json` replaces the plugin's own in the ZIP for OpenAI. |
+| `plugins/pack.mjs` | The person who submits | Writes both ZIP files to `plugins/dist/`. It uploads nothing. |
+
+`src/plugins.test.ts` holds both plugins to this server's tools and address and to the limits of the two directories. The skills are
+the same in both: change one copy, and the test fails until the other follows.
 
 ## Development
 

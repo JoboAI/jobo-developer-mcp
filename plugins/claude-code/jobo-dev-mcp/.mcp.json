@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "jobo-dev": {
+      "type": "http",
+      "url": "https://dev-mcp.jobo.world/mcp"
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "jobo-dev-mcp",
+  "displayName": "Jobo Dev MCP",
+  "version": "1.0.0",
+  "description": "Look up Jobo ids and filter values, build checked Jobo API requests, and manage your Managed Feed companies and saved job feeds from Claude Code.",
+  "author": {
+    "name": "Jobo AI",
+    "email": "support@jobo.world",
+    "url": "https://jobo.world"
+  },
+  "homepage": "https://jobo.world/integrations/claude-code",
+  "repository": "https://github.com/JoboAI/jobo-developer-mcp",
+  "license": "MIT",
+  "keywords": ["jobo", "jobs api", "job postings", "job feeds", "hiring signals", "ats", "mcp"],
+  "icon": "./assets/icon.png",
+  "documentationUrl": "https://jobo.world/docs/connectors/mcp",
+  "supportUrl": "https://jobo.world/contact",
+  "privacyPolicyUrl": "https://jobo.world/privacy",
+  "termsOfServiceUrl": "https://jobo.world/terms"
+}

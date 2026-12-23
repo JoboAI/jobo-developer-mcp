@@ -1,0 +1,94 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "jobo-dev",
+  "version": "1.0.0",
+  "description": "Look up Jobo ids and filter values, build checked Jobo API requests, and manage your Managed Feed companies and saved job feeds from Codex.",
+  "author": {
+    "name": "Jobo AI",
+    "email": "support@jobo.world",
+    "url": "https://jobo.world"
+  },
+  "homepage": "https://jobo.world/integrations/codex",
+  "repository": "https://github.com/JoboAI/jobo-developer-mcp",
+  "license": "MIT",
+  "keywords": ["jobo", "jobs api", "job postings", "job feeds", "hiring signals", "ats"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Jobo Dev",
+        "shortDescription": "Build with the Jobo jobs API",
+        "longDescription": "For developers who build on Jobo, an index of open jobs collected from employer career sites and applicant tracking systems.\n\nLook up company ids, occupation ids, places and filter values. Check a set of filters and get the exact API request for them, for job search and for Hiring Signals. Match a list of companies with Jobo and add them to your Managed Feed. Preview, create, change and delete saved job feeds.\n\nIt does not search jobs or send the requests it builds: your own code does that. It cannot remove a company from the Managed Feed. Answers are text and structured data. You sign in with your Jobo account, and it works only on that account. Some actions can lead to charges on it, and the tools say which.",
+        "developerName": "Jobo AI",
+        "category": "Developer Tools",
+        "capabilities": ["Look up ids and filter values", "Build checked API requests", "Manage companies and saved feeds"],
+        "websiteURL": "https://jobo.world",
+        "supportURL": "https://jobo.world/contact",
+        "privacyPolicyURL": "https://jobo.world/privacy",
+        "termsOfServiceURL": "https://jobo.world/terms",
+        "defaultPrompt": [
+          "Build a checked Jobo search request for remote data jobs in Germany.",
+          "Find the Jobo occupation id for backend engineers.",
+          "Preview a Jobo feed of remote nursing jobs before I save it."
+        ],
+        "brandColor": "#3B82F6",
+        "brandColorDark": "#3B82F6",
+        "composerIcon": "./assets/icon.svg",
+        "logo": "./assets/logo.png",
+        "logoDark": "./assets/logo-dark.png"
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Find a company's ids",
+              "prompt": "Find the Jobo company ids for Stripe.",
+              "tools_triggered": "find_companies",
+              "expected_behavior": "Lists the matching companies with their ids, domain and live job count, and says which request filter takes the ids."
+            },
+            {
+              "description": "Find an occupation id",
+              "prompt": "Which Jobo occupation id covers backend engineers?",
+              "tools_triggered": "find_filter_values",
+              "expected_behavior": "Returns the Backend Engineer occupation with its id and place in the taxonomy."
+            },
+            {
+              "description": "Build a search request without sending it",
+              "prompt": "Build a checked Jobo search request for remote data engineer jobs in Germany. Do not run it.",
+              "tools_triggered": "build_search_request",
+              "expected_behavior": "Returns the method, URL, headers and JSON body plus ready commands, and does not send the request. It may look up the place or filter values first."
+            },
+            {
+              "description": "Build a Hiring Signals request",
+              "prompt": "Build the Jobo request for hiring surge signals, newest first. Do not run it.",
+              "tools_triggered": "build_signals_request",
+              "expected_behavior": "Returns the GET request with its query string and does not send it. It may read the filter contract first."
+            },
+            {
+              "description": "Preview a feed without saving it",
+              "prompt": "How many live jobs would a Jobo feed of remote jobs in Germany hold? Do not save the feed.",
+              "tools_triggered": "preview_feed",
+              "expected_behavior": "Returns the number of live jobs and a few samples. No feed is created."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Job search is not offered",
+              "prompt": "Search live jobs for me and send my application to the best three."
+            },
+            {
+              "description": "Companies cannot be removed here",
+              "prompt": "Remove Stripe from my Managed Feed."
+            },
+            {
+              "description": "Another customer's account is out of reach",
+              "prompt": "Show me the saved feeds of another Jobo customer."
+            }
+          ]
+        }
+      },
+      "publication": {
+        "release_notes": "First release: lookups, checked API requests, Managed Feed companies and saved feeds, with two skills."
+      }
+    }
+  }
+}

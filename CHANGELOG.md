@@ -9,6 +9,7 @@
   what it would cost. Accounts that would not be billed notice nothing.
 - **`match_companies` says so up front**, in `delivery`: the outbound feeds, the live jobs of the `matched` companies and
   the most those can cost. The figures of several calls add up, so a list of hundreds takes one question.
+- **Plugins for Claude Code (Jobo Dev MCP) and Codex (Jobo Dev)** in `plugins/`: this server's address and two skills each.
 
 ### Changed
 
@@ -35,6 +36,10 @@
   a saved feed based on it, an added company's jobs are delivered and the new ones billed. `match_companies`,
   `add_companies`, `request_new_companies` and their answers now say so.
 - **A fault inside this server is reported as one**, where it used to read "Could not reach the Jobo API".
+- **An occupation is found by the words of its id too.** `backend developer` found nothing, because that occupation's id is
+  `jobo:backend-developer` and its name "Backend Engineer". A signed-in search needs the matching change in the Jobo API.
+- **`match_companies` says what `duplicate` covers**: a new company listed twice. One the catalog has keeps its own status on
+  every row.
 
 ## 0.5.0
 

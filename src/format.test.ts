@@ -89,7 +89,7 @@ const taxonomy: OccupationTaxonomyResponse = {
     },
     {
       name: "Technology",
-      subcategories: [{ name: "Software Engineering", occupations: [{ id: "jobo:backend-developer", name: "Backend Developer" }] }],
+      subcategories: [{ name: "Software Engineering", occupations: [{ id: "jobo:backend-developer", name: "Backend Engineer" }] }],
     },
   ],
 };
@@ -111,6 +111,15 @@ describe("matchOccupations", () => {
     assert.deepEqual(matchOccupations(rows, "Registered NURSE", counts).map((match) => match.key), ["esco:rn"]);
   });
 
+  it("finds an occupation by the words of its id when the name has moved on, and not by a uuid", () => {
+    for (const query of ["backend", "backend engineer", "backend developer", "Developer Backend"]) {
+      assert.deepEqual(matchOccupations(rows, query, counts).map((match) => match.key), ["jobo:backend-developer"], query);
+    }
+    assert.deepEqual(matchOccupations(rows, "frontend developer", counts), []);
+    const uuid = [{ id: "esco:beef-cafe", name: "Butcher", category: "Food", subcategory: "Meat" }];
+    assert.deepEqual(matchOccupations(uuid, "cafe", counts), []);
+  });
+
   it("puts occupations found through their subcategory or category after name matches", () => {
     assert.deepEqual(matchOccupations(rows, "nursing", counts).map((match) => match.key), ["esco:np", "esco:rn", "esco:mw"]);
     assert.deepEqual(matchOccupations(rows, "midwife healthcare", counts).map((match) => match.key), ["esco:mw"]);
@@ -118,7 +127,7 @@ describe("matchOccupations", () => {
 
   it("matches an id prefix, and carries the count or null", () => {
     assert.deepEqual(matchOccupations(rows, "jobo:backend", counts), [
-      { key: "jobo:backend-developer", name: "Backend Developer", parent: "Software Engineering", category: "Technology", count: null },
+      { key: "jobo:backend-developer", name: "Backend Engineer", parent: "Software Engineering", category: "Technology", count: null },
     ]);
     assert.deepEqual(matchOccupations(rows, "   ", counts), []);
     assert.deepEqual(matchOccupations(rows, "plumber", counts), []);

@@ -124,9 +124,18 @@ export interface OccupationMatch {
 }
 
 /**
+ * The words in an occupation's own id. A few names have moved on from the id:
+ * `jobo:backend-developer` is named "Backend Engineer", and people ask for both.
+ * An `esco:` id is a uuid and holds no words.
+ */
+function idWords(id: string): string {
+  return id.startsWith("jobo:") ? id.slice("jobo:".length).replaceAll("-", " ").toLowerCase() : "";
+}
+
+/**
  * Occupations matching a role name. The API's facet search matches occupation
- * ids only, so a name is matched here against the taxonomy, as `jobo-cli`
- * does: every word of the query must appear in the occupation's name. An
+ * ids only, so a name is matched here against the taxonomy: every word of the
+ * query must appear in the occupation's name or in the words of its id. An
  * occupation matched only through its subcategory or category name ("nursing")
  * comes after those. Within each group, most live jobs first.
  */
@@ -142,8 +151,9 @@ export function matchOccupations(
   const ranked: Array<{ rank: number; match: OccupationMatch }> = [];
   for (const row of rows) {
     const name = row.name.toLowerCase();
-    const byName = row.id.toLowerCase().startsWith(needle) || words.every((word) => name.includes(word));
-    const path = `${name} ${row.subcategory.toLowerCase()} ${row.category.toLowerCase()}`;
+    const own = `${name} ${idWords(row.id)}`;
+    const byName = row.id.toLowerCase().startsWith(needle) || words.every((word) => own.includes(word));
+    const path = `${own} ${row.subcategory.toLowerCase()} ${row.category.toLowerCase()}`;
     if (!byName && !words.every((word) => path.includes(word))) continue;
     ranked.push({
       rank: byName ? 0 : 1,

@@ -1,0 +1,20 @@
+{
+  "name": "jobo",
+  "interface": {
+    "displayName": "Jobo"
+  },
+  "plugins": [
+    {
+      "name": "jobo-dev",
+      "source": {
+        "source": "local",
+        "path": "./jobo-dev"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

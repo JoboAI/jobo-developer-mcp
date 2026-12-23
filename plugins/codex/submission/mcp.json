@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "jobo-dev": {
+      "type": "streamable-http",
+      "url": "https://dev-mcp.jobo.world/mcp",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "authorizationUrl": "https://enterprise.jobo.world/connect/authorize",
+            "tokenUrl": "https://enterprise.jobo.world/connect/token",
+            "registrationUrl": "https://enterprise.jobo.world/connect/register",
+            "client": { "mode": "dcr" },
+            "defaultScopes": ["jobs:read", "managed:write", "feeds:write", "offline_access"]
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "jobo",
+  "owner": {
+    "name": "Jobo AI",
+    "email": "support@jobo.world"
+  },
+  "description": "Jobo plugins for Claude Code.",
+  "plugins": [
+    {
+      "name": "jobo-dev-mcp",
+      "source": "./jobo-dev-mcp",
+      "description": "Look up Jobo ids and filter values, build checked Jobo API requests, and manage your Managed Feed companies and saved job feeds from Claude Code."
+    }
+  ]
+}
