@@ -169,6 +169,11 @@ function accountRefusal(body: UpstreamBody): string | null {
       return (
         `${said}Tell the user this and wait for their yes. Only then send the same call with \`accept_resend: true\`.`
       );
+    case "delivery_not_accepted":
+      return (
+        `${said}Tell the user this and wait for their yes. Only then send the same call with \`accept_delivery_billing: true\`. ` +
+        "One yes to a whole list covers every call that adds a part of it."
+      );
     case "feed_in_use":
       return `${said}Delivered by: ${outboundFeeds(record)}. That is changed at ${OUTBOUND_PAGE_URL}, not on this server.`;
     case "feed_name_mismatch":

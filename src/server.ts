@@ -67,6 +67,7 @@ import {
   renderRequestDetail,
   renderRequestList,
   renderRequested,
+  toAdded,
 } from "./companies.js";
 import {
   ENDPOINT_URL,
@@ -216,9 +217,10 @@ export const SERVER_INSTRUCTIONS =
   "What costs money on this server: `request_new_companies`, a fee for each company that is added after review. The " +
   "call has to carry the total, which is the number of companies times the fee, and any other total is refused. No other call is charged, but an " +
   "outbound feed that delivers the Managed Feed or a saved feed also delivers what `add_companies`, " +
-  "`request_new_companies` or `update_feed` brings into it, and the jobs new to the account are billed, on top of the fee.\n\n" +
+  "`request_new_companies` or `update_feed` brings into it, and the jobs new to the account are billed, on top of the fee. " +
+  "`add_companies` is refused without `accept_delivery_billing` when that would happen.\n\n" +
   "Get the user's yes in the chat before a call that costs money or cannot be undone: for `request_new_companies`, to the " +
-  "companies and the total (a list of companies is not a yes to its price); for `add_companies`, to those companies being added and what an outbound feed then bills; for `accept_resend`, to the feed being sent again " +
+  "companies and the total (a list of companies is not a yes to its price); for `add_companies`, to those companies being added and what an outbound feed then bills (one yes covers a whole list); for `accept_resend`, to the feed being sent again " +
   "and what that bills; for `delete_feed`, to deleting that feed. Never state a yes the user did not give.\n\n" +
   `In the code being written: ${BILLING_SUMMARY} ` +
   "Hiring Signals are billed per signal returned, at ten times the price of a job, and a signal read again is billed " +
@@ -489,8 +491,9 @@ const PUBLIC_CACHE = { ttlMs: 5 * 60 * 1000, cacheScope: "public" } as const;
 const MAX_FACET_VALUES = 250;
 /** The most occupations the signed-in lookup returns for a name. */
 const MAX_OCCUPATION_MATCHES = 50;
-/** The most companies one match or add takes, and one request. The API's limits. */
+/** The most companies one match, one add and one request take. The API's limits. */
 const MAX_COMPANIES = 100;
+const MAX_ADDED = 500;
 const MAX_REQUESTED = 50;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -827,7 +830,8 @@ export function buildServer(): McpServer {
         "`already_requested`, `choose` (several companies fit, or only a name was given, so it is the user's pick), " +
         "`not_found` (not in the catalog; `can_request` says whether it can be requested), `needs_website`, `duplicate` or " +
         "`invalid`. A name alone never gives `matched`: that takes the company's real website or careers page. The result " +
-        `states the most the fee can be for the rows that can be requested. ${SIGNED_IN}`,
+        "states the most the fee can be for the rows that can be requested, and in `delivery` what outbound feeds would bill for the " +
+        `\`matched\` ones (null when that is nothing). A longer list takes several calls, and the totals add up. ${SIGNED_IN}`,
       inputSchema: z.strictObject({
         companies: z
           .array(
@@ -862,13 +866,19 @@ export function buildServer(): McpServer {
     {
       title: "Add companies to the Managed Feed",
       description:
-        "Add companies the user asked for, already in the Jobo catalog, to their Managed Feed. The call is free. An outbound " +
-        "feed that delivers the Managed Feed, or a saved feed based on it, sends these companies' jobs too from its next run, " +
-        "and the jobs new to the account are billed. Takes the ids `match_companies` returned: all of a `matched` row's ids, or " +
-        "the one the user picked from a `choose` row. One unknown id refuses the whole call. Adding a company twice changes " +
-        `nothing. Companies are removed in the Jobo portal, not here. ${SIGNED_IN}`,
+        `Add companies the user asked for, already in the Jobo catalog, to their Managed Feed, up to ${MAX_ADDED} per call. The call ` +
+        "has no fee. An outbound feed that delivers the Managed Feed, or a saved feed based on it, sends these companies' jobs too " +
+        "from its next run, and the jobs new to the account are billed. When that is so, `match_companies` says it in `delivery`, with " +
+        "the most the live jobs can cost, and this call is refused without `accept_delivery_billing`. One yes to the whole list and " +
+        "its total is enough, also when the list was matched or is added in several calls. Takes the ids `match_companies` returned: all " +
+        "of a `matched` row's ids, or the one the user picked from a `choose` row. One unknown id refuses the whole call. Adding a " +
+        `company twice changes nothing. Companies are removed in the Jobo portal, not here. ${SIGNED_IN}`,
       inputSchema: z.strictObject({
-        company_ids: z.array(z.guid()).min(1).max(MAX_COMPANIES).describe("Company ids from `match_companies`, unchanged."),
+        company_ids: z.array(z.guid()).min(1).max(MAX_ADDED).describe(`Company ids from \`match_companies\`, unchanged, up to ${MAX_ADDED}.`),
+        accept_delivery_billing: z
+          .boolean()
+          .optional()
+          .describe("Only when the user said yes to outbound feeds sending these companies' jobs and to what that bills. Not needed when `delivery` is null."),
       }),
       annotations: { title: "Add companies to the Managed Feed", ...ADDS },
       _meta: meta("add_companies"),
@@ -876,7 +886,8 @@ export function buildServer(): McpServer {
     async (args, ctx) => {
       try {
         const result = await call<AddResponse>("add_companies", "companiesAdd", ctx, { body: args });
-        return reply(renderAdded(result), result);
+        const added = toAdded(result);
+        return reply(renderAdded(added), added);
       } catch (err) {
         return failure("add_companies", ctx)(err);
       }

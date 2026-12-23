@@ -32,6 +32,16 @@ export interface CompanyMatch {
   request_id?: string;
 }
 
+/** What outbound feeds bill if the `matched` companies of one call are added. */
+export interface Delivery {
+  outbound_feeds: string[];
+  company_count: number;
+  /** Null when the live jobs could not be counted. */
+  live_jobs: number | null;
+  max_cost_credits: number | null;
+  max_cost_usd: number | null;
+}
+
 export interface MatchResponse {
   results: CompanyMatch[];
   counts: Record<string, number>;
@@ -40,11 +50,36 @@ export interface MatchResponse {
   max_cost_credits: number;
   max_cost_usd: number;
   balance_credits: number;
+  /** Null when adding the `matched` companies bills nothing. */
+  delivery?: Delivery | null;
 }
 
 export interface AddResponse {
   added: Company[];
   already_added: Company[];
+}
+
+interface AddedCompany {
+  id: string;
+  name: string;
+}
+
+/** The answer of `add_companies`. A match already showed the rest, and hundreds of companies have to fit in one answer. */
+export interface AddedCompanies {
+  added_count: number;
+  already_added_count: number;
+  added: AddedCompany[];
+  already_added: AddedCompany[];
+}
+
+export function toAdded(result: AddResponse): AddedCompanies {
+  const brief = (rows: Company[]): AddedCompany[] => rows.map(({ id, name }) => ({ id, name }));
+  return {
+    added_count: result.added.length,
+    already_added_count: result.already_added.length,
+    added: brief(result.added),
+    already_added: brief(result.already_added),
+  };
 }
 
 export interface CompanyRequest {
@@ -113,6 +148,26 @@ const DELIVERED_TOO =
   "An outbound feed that delivers the Managed Feed, or a saved feed based on it, also sends the jobs of a company that is added, and " +
   "the ones new to the account are billed.";
 
+/**
+ * What adding the `matched` companies makes outbound feeds bill, and how one yes covers a long
+ * list. The figures are per call and add up, so an agent can ask once for all of it.
+ */
+function renderDelivery(delivery: Delivery, balance: number): string {
+  const { outbound_feeds: feeds, live_jobs: jobs, max_cost_credits: most } = delivery;
+  const names = feeds.map((name) => `"${name}"`).join(", ");
+  const figures =
+    jobs === null || most === null
+      ? "Their live jobs could not be counted just now."
+      : `They have ${number(jobs)} live ${plural(jobs, "job", "jobs")}: at most ${cost(most)}, less for jobs received in the last 30 days.` +
+        (most > balance ? ` The balance is ${cost(balance)}, and an outbound feed pauses when it runs out.` : "");
+  return (
+    `Adding the ${companies(delivery.company_count)} from \`matched\` rows is billed through ${plural(feeds.length, "the outbound feed", "the outbound feeds")} ` +
+    `${names}, which also ${plural(feeds.length, "sends", "send")} their jobs. ${figures} Jobs posted later are billed as they are sent. ` +
+    "`add_companies` takes the user's yes to this as `accept_delivery_billing: true`. For a list matched in several calls these figures add up, " +
+    "so one question with the totals covers the whole list."
+  );
+}
+
 export function renderMatches(match: MatchResponse): string {
   const has = (status: string): boolean => (match.counts[status] ?? 0) > 0;
   const next: string[] = [];
@@ -139,7 +194,10 @@ export function renderMatches(match: MatchResponse): string {
       next.push("The balance does not cover that total. A request for fewer companies costs less.");
     }
   }
-  if (has("matched") || has("choose") || match.can_request_count > 0) {
+  if (match.delivery) {
+    next.push(renderDelivery(match.delivery, match.balance_credits) + (has("choose") ? " A company picked from a `choose` row comes on top." : ""));
+  }
+  if (match.can_request_count > 0) {
     next.push(`Beyond the fee: ${DELIVERED_TOO.charAt(0).toLowerCase()}${DELIVERED_TOO.slice(1)}`);
   }
   const counts = Object.entries(match.counts).map(([status, n]) => `${number(n)} ${status}`).join(", ");
@@ -151,13 +209,15 @@ export function renderMatches(match: MatchResponse): string {
   ].join("\n");
 }
 
-export function renderAdded(result: AddResponse): string {
-  const lines = [`Added ${companies(result.added.length)} to the Managed Feed. Nothing was charged.`];
-  for (const company of result.added) lines.push(`- ${describeCompany({ ...company, added: false })}`);
-  if (result.already_added.length > 0) {
-    lines.push("", "Already there:");
-    for (const company of result.already_added) lines.push(`- ${describeCompany({ ...company, added: false })}`);
-  }
+export function renderAdded(result: AddedCompanies): string {
+  const list = (heading: string, rows: AddedCompany[]): string[] =>
+    rows.length > 0 ? ["", `${heading} ${rows.map((company) => company.name).join(" · ")}`] : [];
+  const lines = [
+    `Added ${companies(result.added_count)} to the Managed Feed. Nothing was charged for adding.` +
+      (result.already_added_count > 0 ? ` ${companies(result.already_added_count)} ${plural(result.already_added_count, "was", "were")} already there.` : ""),
+    ...list("Added:", result.added),
+    ...list("Already there:", result.already_added),
+  ];
   lines.push(
     "",
     `\`POST /api/jobs/feed/managed\` reads their jobs, billed like any other feed job. ${DELIVERED_TOO}`,

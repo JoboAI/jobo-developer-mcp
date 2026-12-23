@@ -120,6 +120,13 @@ describe("a refusal on the account says what to do next, and never how to get pa
     assert.ok(resend.includes("wait for their yes") && resend.includes("`accept_resend: true`"), resend);
   });
 
+  it("asks once for a whole list of companies an outbound feed would bill for", () => {
+    const detail = "Nothing was added: the outbound feed 'Warehouse' delivers the Managed Feed. Live jobs now: 1,200, at most 3,600 credits (US$3.60).";
+    const said = refused(409, { code: "delivery_not_accepted", detail });
+    assert.ok(said.startsWith(detail) && said.includes("wait for their yes") && said.includes("`accept_delivery_billing: true`"), said);
+    assert.ok(said.includes("One yes to a whole list covers every call"), said);
+  });
+
   it("says a balance is too low without sending anyone to pay", () => {
     const short = refused(402, { code: "insufficient_credits", detail: "The balance is 200 credits." });
     assert.ok(short.includes("The balance is 200 credits.") && short.includes("Nothing was requested"), short);

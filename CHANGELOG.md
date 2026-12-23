@@ -2,7 +2,18 @@
 
 ## Unreleased
 
+### Added
+
+- **`add_companies` is refused until the user agrees to what outbound feeds bill.** When a running outbound feed delivers
+  the Managed Feed, or a saved feed based on it, the API adds nothing without `accept_delivery_billing: true` and says
+  what it would cost. Accounts that would not be billed notice nothing.
+- **`match_companies` says so up front**, in `delivery`: the outbound feeds, the live jobs of the `matched` companies and
+  the most those can cost. The figures of several calls add up, so a list of hundreds takes one question.
+
 ### Changed
+
+- **`add_companies` takes 500 companies per call**, up from 100. Its answer now has the counts, and the id and name of each
+  company, so that a long list fits.
 
 - **`preview_feed` says why a sample or a country is there.** A job can list several places, and it counts when any
   one of them fits. A sample now shows the place that fits first, how many more the job lists and its work model, and

@@ -126,10 +126,17 @@ Sign-in only, permission `managed:write`.
 
 | Tool | Changes | What it does |
 | --- | --- | --- |
-| `match_companies` | nothing | Up to 100 companies, by website or careers page → one status each: `matched`, `already_added`, `already_requested`, `choose`, `not_found`, `needs_website`, `duplicate` or `invalid`, and the most the fee for the rest can be. A name alone never matches. |
-| `add_companies` | the Managed Feed | Adds companies the catalog has, by the ids `match_companies` returned. The call is free; an outbound feed that delivers the Managed Feed then sends these companies' jobs too, and bills the new ones. One unknown id refuses the call; adding a company twice changes nothing. |
+| `match_companies` | nothing | Up to 100 companies, by website or careers page → one status each: `matched`, `already_added`, `already_requested`, `choose`, `not_found`, `needs_website`, `duplicate` or `invalid`, and the most the fee for the rest can be. `delivery` says what outbound feeds would bill if the `matched` ones are added, or is null when that is nothing. A name alone never matches. |
+| `add_companies` | the Managed Feed | Adds up to 500 companies the catalog has, by the ids `match_companies` returned. The call has no fee. When an outbound feed would bill for these companies' jobs, it is refused until `accept_delivery_billing` is sent. One unknown id refuses the call; adding a company twice changes nothing. |
 | `request_new_companies` | the Managed Feed, **paid** | Up to 50 companies the catalog does not have. `accepted_max_cost_credits` has to be exactly the number of companies times the fee, or the call is refused. Charged per company added after review. An outbound feed that delivers the Managed Feed then sends the added companies' jobs too, and bills the new ones. |
 | `check_company_requests` | nothing | The latest requests, or one with every company in it: `looking`, `in_review`, `added` or `not_added`, with the reason. |
+
+Adding companies bills jobs when a running outbound feed delivers the Managed Feed, or a saved feed based on it, unless
+the account is on the Unlimited plan. `match_companies` then returns `delivery`: the outbound feeds, the `matched` companies'
+live jobs and the most those can cost. The cost is an upper limit, so the figures of several calls add up: a list of
+hundreds is matched in parts, the user answers once, and the companies are added with one yes. The API checks this
+itself. Without the yes it adds nothing and answers with the same figures (`delivery_not_accepted`). It cannot tell
+who gave the yes; that is what the instructions, and a client that asks before a destructive tool, are for.
 
 ### Saved feeds
 
