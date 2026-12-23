@@ -208,19 +208,18 @@ export const SERVER_INSTRUCTIONS =
   "checks a set of signals filters and returns the GET request, curl, PowerShell and `jobo signals` commands.\n\n" +
   "Managed companies: the account's Managed Feed is the list of companies whose jobs it collects, read with " +
   "`POST /api/jobs/feed/managed`. `match_companies` checks companies against the catalog and changes nothing. " +
-  "`add_companies` takes the ids it returns. `request_new_companies` takes the rows it marks `can_request`, and is " +
-  "paid. `check_company_requests` shows how a request is doing; Jobo reviews each new job board, so it takes time.\n\n" +
+  "`add_companies` takes the ids it returns. `request_new_companies` takes the rows it marks `can_request`. Neither has a " +
+  "fee. `check_company_requests` shows how a request is doing; Jobo reviews each new job board, so it takes time.\n\n" +
   "Saved feeds: a set of conditions over the job index, kept in the account's Feed Builder. The user's code reads one " +
   "with `POST /api/jobs/feed/{feed_id}`, and an outbound feed can deliver it to their database. `list_feeds` and " +
   "`get_feed` read them, `preview_feed` counts what a set of conditions holds before or after it is saved, and " +
   "`create_feed`, `update_feed` and `delete_feed` change them. A deleted feed cannot be restored.\n\n" +
-  "What costs money on this server: `request_new_companies`, a fee for each company that is added after review. The " +
-  "call has to carry the total, which is the number of companies times the fee, and any other total is refused. No other call is charged, but an " +
+  "What can cost money on this server: no call is charged itself, but an " +
   "outbound feed that delivers the Managed Feed or a saved feed also delivers what `add_companies`, " +
-  "`request_new_companies` or `update_feed` brings into it, and the jobs new to the account are billed, on top of the fee. " +
+  "`request_new_companies` or `update_feed` brings into it, and the jobs new to the account are billed. " +
   "`add_companies` is refused without `accept_delivery_billing` when that would happen.\n\n" +
-  "Get the user's yes in the chat before a call that costs money or cannot be undone: for `request_new_companies`, to the " +
-  "companies and the total (a list of companies is not a yes to its price); for `add_companies`, to those companies being added and what an outbound feed then bills (one yes covers a whole list); for `accept_resend`, to the feed being sent again " +
+  "Get the user's yes in the chat before a call that can cost money or cannot be undone: for `request_new_companies`, to the " +
+  "companies being requested; for `add_companies`, to those companies being added and what an outbound feed then bills (one yes covers a whole list); for `accept_resend`, to the feed being sent again " +
   "and what that bills; for `delete_feed`, to deleting that feed. Never state a yes the user did not give.\n\n" +
   `In the code being written: ${BILLING_SUMMARY} ` +
   "Hiring Signals are billed per signal returned, at ten times the price of a job, and a signal read again is billed " +
@@ -252,7 +251,7 @@ type Structured = { [key: string]: unknown };
  * run and bills the new ones, which removing the company does not take back.
  */
 const ADDS = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false } as const;
-/** Leads to a charge no tool takes back, and sends Jobo out to look for companies on the web. */
+/** Cannot be taken back with a tool, can make an outbound feed bill jobs, and sends Jobo out to look for companies on the web. */
 const REQUESTS = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true } as const;
 /** Adds something new each time it is called, touches nothing that exists and sends nothing. */
 const CREATES = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;
@@ -830,7 +829,7 @@ export function buildServer(): McpServer {
         "`already_requested`, `choose` (several companies fit, or only a name was given, so it is the user's pick), " +
         "`not_found` (not in the catalog; `can_request` says whether it can be requested), `needs_website`, `duplicate` (a new " +
         "company listed twice; one the catalog has keeps its own status on every row) or `invalid`. A name alone never gives `matched`: that takes the company's real website or careers page. The result " +
-        "states the most the fee can be for the rows that can be requested, and in `delivery` what outbound feeds would bill for the " +
+        "says in `delivery` what outbound feeds would bill for the " +
         `\`matched\` ones (null when that is nothing). A longer list takes several calls, and the totals add up. ${SIGNED_IN}`,
       inputSchema: z.strictObject({
         companies: z
@@ -898,14 +897,11 @@ export function buildServer(): McpServer {
   server.registerTool(
     "request_new_companies",
     {
-      title: "Request new companies (paid)",
+      title: "Request new companies",
       description:
-        "Ask Jobo to find and add companies the catalog does not hold. COSTS MONEY: each company that gets added is " +
-        "charged the fee `match_companies` reported, and no tool takes a request or a charge back; one that is not found, " +
-        "or not approved in review, is free. Before calling, show the user the companies and the total, and get their yes to " +
-        "that total in the chat. `accepted_max_cost_credits` states it: the number of companies times " +
-        "`new_company_fee_credits`, and any other figure is refused. The fee is not all it can cost: an outbound feed that " +
-        "delivers the Managed Feed, or a saved feed based on it, also sends the added companies' jobs, and the ones new to the " +
+        "Ask Jobo to find and add companies the catalog does not hold. There is no fee, whether a company is added or not. " +
+        "No tool takes a request back: before calling, show the user the companies and get their yes to them in the chat. " +
+        "What it can lead to: an outbound feed that delivers the Managed Feed, or a saved feed based on it, also sends the added companies' jobs, and the ones new to the " +
         "account are billed. Takes rows `match_companies` marked `can_request`; if one row cannot be requested, " +
         "nothing is. An account has one request being looked up at a time. Every accepted call is a new request, and " +
         `\`check_company_requests\` shows whether one went through. ${SIGNED_IN}`,
@@ -923,9 +919,10 @@ export function buildServer(): McpServer {
           .number()
           .int()
           .min(0)
-          .describe("The total in credits the user said yes to. 1,000 credits are US$1."),
+          .default(0)
+          .describe("Leave it out: requests have no fee. Only if `match_companies` reports a `max_cost_credits` above 0, that total, once the user said yes to it."),
       }),
-      annotations: { title: "Request new companies (paid)", ...REQUESTS },
+      annotations: { title: "Request new companies", ...REQUESTS },
       _meta: { ...meta("request_new_companies"), ...ALWAYS_ASK },
     },
     async (args, ctx) => {

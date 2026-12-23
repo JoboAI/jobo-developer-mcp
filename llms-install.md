@@ -84,5 +84,5 @@ has the same reach as an API key.
 3. Call `find_companies` with `{"q": "stripe"}`. It returns companies with their ids.
 4. Signed in, call `list_feeds`. It returns the developer's saved feeds, or says there are none.
 
-If a tool answers that it needs a sign-in or a key, the error text says what to do. One tool can cost money,
-`request_new_companies`: never call it before the developer has said yes to the total it states.
+If a tool answers that it needs a sign-in or a key, the error text says what to do. No tool call has a fee, but
+a request made with `request_new_companies` cannot be taken back: never call it before the developer has said yes to the companies.

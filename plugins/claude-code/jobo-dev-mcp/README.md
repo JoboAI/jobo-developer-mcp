@@ -37,10 +37,9 @@ The sign-in page lists what the plugin may do, and you approve or refuse it ther
 
 ## What can cost money
 
-Lookups, previews and building a request have no fee. These can lead to charges on your Jobo account:
+No tool in this plugin has a fee, and that includes requesting a company Jobo does not have yet. These can lead to charges on your Jobo account:
 
-- **Requesting a company Jobo does not have yet.** `match_companies` shows the fee, and the request is refused unless the exact total is accepted.
-- **Adding companies, or changing a saved feed, while an outbound feed delivers them.** The outbound feed bills the jobs it sends. The tools refuse until that is accepted.
+- **Adding or requesting companies, or changing a saved feed, while an outbound feed delivers them.** The outbound feed bills the jobs it sends that are new to you. `add_companies` refuses until you accept that.
 - **Running a request that the plugin built.** That is your own API call, and it is billed as one.
 
 See [billing](https://jobo.world/docs/billing) for current prices.

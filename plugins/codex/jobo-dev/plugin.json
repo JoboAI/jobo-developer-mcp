@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "jobo-dev",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Look up Jobo ids and filter values, build checked Jobo API requests, and manage your Managed Feed companies and saved job feeds from Codex.",
   "author": {
     "name": "Jobo AI",

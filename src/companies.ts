@@ -143,7 +143,7 @@ export function renderMatchRow(row: CompanyMatch): string {
   ].join("\n");
 }
 
-/** What a company in the Managed Feed can cost beyond any fee, whichever way it got there. */
+/** What a company in the Managed Feed can cost, whichever way it got there. */
 const DELIVERED_TOO =
   "An outbound feed that delivers the Managed Feed, or a saved feed based on it, also sends the jobs of a company that is added, and " +
   "the ones new to the account are billed.";
@@ -181,16 +181,20 @@ export function renderMatches(match: MatchResponse): string {
     next.push("`needs_website` and `invalid`: these need the company's real website or careers page, from the user.");
   }
   if (match.can_request_count > 0) {
+    const fee = match.new_company_fee_credits > 0;
     next.push(
-      `\`not_found\`: ${companies(match.can_request_count)} can be requested, at ${cost(match.new_company_fee_credits)} each and only ` +
-        `for those that get added: at most ${cost(match.max_cost_credits)}. The balance is ${cost(match.balance_credits)}. ` +
-        "Show the user the companies and this total, and wait for their yes. `request_new_companies` takes it as " +
-        `\`accepted_max_cost_credits: ${match.max_cost_credits}\`; for fewer companies, ${match.new_company_fee_credits} times their number.`,
+      fee
+        ? `\`not_found\`: ${companies(match.can_request_count)} can be requested, at ${cost(match.new_company_fee_credits)} each and only ` +
+          `for those that get added: at most ${cost(match.max_cost_credits)}. The balance is ${cost(match.balance_credits)}. ` +
+          "Show the user the companies and this total, and wait for their yes. `request_new_companies` takes it as " +
+          `\`accepted_max_cost_credits: ${match.max_cost_credits}\`; for fewer companies, ${match.new_company_fee_credits} times their number.`
+        : `\`not_found\`: ${companies(match.can_request_count)} can be requested with \`request_new_companies\`, at no fee. ` +
+          "Show the user the companies and wait for their yes: no tool takes a request back.",
     );
     if (match.results.some((row) => row.can_request && row.companies.length > 0)) {
       next.push("Some `not_found` rows list companies already in the catalog that may be the one meant. Adding one of those has no fee.");
     }
-    if (match.balance_credits < match.max_cost_credits) {
+    if (fee && match.balance_credits < match.max_cost_credits) {
       next.push("The balance does not cover that total. A request for fewer companies costs less.");
     }
   }
@@ -198,7 +202,7 @@ export function renderMatches(match: MatchResponse): string {
     next.push(renderDelivery(match.delivery, match.balance_credits) + (has("choose") ? " A company picked from a `choose` row comes on top." : ""));
   }
   if (match.can_request_count > 0) {
-    next.push(`Beyond the fee: ${DELIVERED_TOO.charAt(0).toLowerCase()}${DELIVERED_TOO.slice(1)}`);
+    next.push(DELIVERED_TOO);
   }
   const counts = Object.entries(match.counts).map(([status, n]) => `${number(n)} ${status}`).join(", ");
   return [
@@ -234,13 +238,17 @@ function renderRequestLine(request: CompanyRequest): string {
   ];
   return (
     `Request ${request.id}: ${request.status}. ${companies(request.company_count)}: ${parts.join(", ")}. ` +
-    `Charged so far: ${cost(request.credits_charged)}. ${sentence(request.reason)}`
+    `${request.credits_charged > 0 ? `Charged: ${cost(request.credits_charged)}. ` : ""}${sentence(request.reason)}`
   );
 }
 
 export function renderRequested(result: RequestResponse): string {
+  const fee =
+    result.max_cost_credits > 0
+      ? `The fee is at most ${cost(result.max_cost_credits)}, and only for companies that get added.`
+      : "There is no fee.";
   return [
-    `Requested ${companies(result.request.company_count)}. The fee is at most ${cost(result.max_cost_credits)}, and only for companies that get added. ${DELIVERED_TOO}`,
+    `Requested ${companies(result.request.company_count)}. ${fee} ${DELIVERED_TOO}`,
     renderRequestLine(result.request),
     "",
     `The request is in. Jobo reviews each new job board before adding it, so it is not instant. \`check_company_requests\` with request_id ` +

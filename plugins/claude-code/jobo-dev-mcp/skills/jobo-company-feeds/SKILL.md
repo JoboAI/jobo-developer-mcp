@@ -20,11 +20,11 @@ These tools change the user's Jobo account and need a sign-in, not an API key. I
 
 ## Request companies Jobo does not have
 
-`request_new_companies` can cost money, and a request cannot be taken back.
+`request_new_companies` has no fee, but a request cannot be taken back. If an outbound feed delivers the Managed Feed, it also sends the jobs of each company that gets added and bills the new ones.
 
 1. Leave out placeholder websites, such as names ending in `.example` or `.test`. They are not companies, even when a row says it can be requested.
-2. Show the user the companies and the exact total from `match_companies`, and wait for a yes to both. A list of companies is not a yes to its price.
-3. Send that total as `accepted_max_cost_credits`. If it is refused, show the new figure and ask again.
+2. Show the user the companies, and wait for a yes to requesting them.
+3. Leave out `accepted_max_cost_credits`. Only if `match_companies` reports a `max_cost_credits` above 0, show that total too and send it once the user said yes to it.
 4. Jobo reviews new companies, so the answer takes time. `check_company_requests` shows how it is going.
 
 No tool here removes a company. The user does that in the Jobo portal.

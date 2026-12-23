@@ -98,10 +98,10 @@ const ACCOUNT_ROUTES: Record<string, unknown> = {
       { row: 1, name: null, website: "lumen.example", careers_url: null, status: "matched", reason: "In the catalog", can_request: false, companies: [lumen] },
       { row: 2, name: "Acme", website: "acme.example", careers_url: null, status: "not_found", reason: "Not in the catalog", can_request: true, companies: [] },
     ],
-    counts: { matched: 1, not_found: 1 }, can_request_count: 1, new_company_fee_credits: 500, max_cost_credits: 500, max_cost_usd: 0.5, balance_credits: 200,
+    counts: { matched: 1, not_found: 1 }, can_request_count: 1, new_company_fee_credits: 0, max_cost_credits: 0, max_cost_usd: 0, balance_credits: 200,
   },
   "POST /api/mcp/managed-companies": { added: [lumen], already_added: [] },
-  "POST /api/mcp/managed-companies/requests": { request, max_cost_credits: 500, max_cost_usd: 0.5 },
+  "POST /api/mcp/managed-companies/requests": { request, max_cost_credits: 0, max_cost_usd: 0 },
   "GET /api/mcp/managed-companies/requests": { requests: [request] },
   [`GET /api/mcp/managed-companies/requests/${REQUEST}`]: {
     request,
@@ -339,7 +339,7 @@ describe("the developer MCP server", () => {
     ],
     match_companies: [{ companies: [{ website: "lumen.example" }, { name: "Acme", website: "acme.example" }] }],
     add_companies: [{ company_ids: [COMPANY] }],
-    request_new_companies: [{ companies: [{ website: "acme.example" }], accepted_max_cost_credits: 500 }],
+    request_new_companies: [{ companies: [{ website: "acme.example" }] }],
     check_company_requests: [{}, { request_id: REQUEST }],
     list_feeds: [{}],
     get_feed: [{ feed_id: FEED }],
@@ -477,9 +477,9 @@ describe("the developer MCP server", () => {
         "`describe_signal_filters`",
         "ten times the price of a job",
         "a signal read again is billed again",
-        "`request_new_companies`, a fee for each company",
-        "has to carry the total, which is the number of companies times the fee",
-        "a list of companies is not a yes to its price",
+        "Neither has a fee",
+        "no call is charged itself, but an outbound feed that delivers the Managed Feed or a saved feed",
+        "for `request_new_companies`, to the companies being requested",
         "for `add_companies`, to those companies being added and what an outbound feed then bills (one yes covers a whole list)",
         "`add_companies` is refused without `accept_delivery_billing` when that would happen",
         "Never state a yes the user did not give",
@@ -518,9 +518,9 @@ describe("the developer MCP server", () => {
       }
       // Sentences that may use the phrases below, word for word. An order put another way is not caught.
       const allowed = [
-        "Before calling, show the user the companies and the total, and get their yes to that total in the chat.",
+        "No tool takes a request back: before calling, show the user the companies and get their yes to them in the chat.",
         "Before calling, tell the user the feed's name and what it holds, and get their yes to deleting that feed in the chat: a request to tidy up is not a yes to each feed.",
-        "Get the user's yes in the chat before a call that costs money or cannot be undone:",
+        "Get the user's yes in the chat before a call that can cost money or cannot be undone:",
         "Never state a yes the user did not give.",
       ];
       for (const sentence of allowed) assert.ok(texts.some(([, text]) => text.includes(sentence)), `no text says: ${sentence}`);
@@ -537,13 +537,14 @@ describe("the developer MCP server", () => {
       }
     });
 
-    it("tells the model to get the user's yes before what costs money or cannot be undone, and what it can cost", async () => {
+    it("tells the model to get the user's yes before what can cost money or cannot be undone, and what it can cost", async () => {
       const { result } = await rpc(await modern("tools/list"));
       const text = (name: string): string => {
         const tool = result.tools.find((entry: any) => entry.name === name);
         return `${tool.description} ${JSON.stringify(tool.inputSchema)}`;
       };
-      assert.match(text("request_new_companies"), /Before calling, show the user the companies and the total, and get their yes to that total in the chat/);
+      assert.match(text("request_new_companies"), /There is no fee.*before calling, show the user the companies and get their yes to them in the chat/);
+      assert.doesNotMatch(text("request_new_companies"), /COSTS MONEY|\(paid\)|is charged/i);
       assert.match(text("delete_feed"), /Before calling, tell the user .* get their yes to deleting that feed in the chat/);
       assert.match(text("add_companies"), /refused without `accept_delivery_billing`/);
       assert.match(text("add_companies"), /Only when the user said yes to outbound feeds sending these companies' jobs and to what that bills/);
@@ -884,15 +885,15 @@ describe("the developer MCP server", () => {
   // ── The account's companies ────────────────────────────────────────────────
 
   describe("the company tools", () => {
-    it("match_companies says what is free, what costs, how much, and to ask first", async () => {
+    it("match_companies says that a request is free, and to ask first", async () => {
       const result = await call("match_companies", CALLS.match_companies![0]!, SIGNED_IN);
       assert.deepEqual(seen[0]?.body, CALLS.match_companies![0]);
       assert.ok(result.text.includes(`Lumen (lumen.example, DE, https://jobs.lumen.example) · id ${COMPANY}`), result.text);
-      assert.ok(result.text.includes("at most 500 credits (US$0.50)"), result.text);
-      assert.ok(result.text.includes("wait for their yes") && result.text.includes("`accepted_max_cost_credits: 500`"), result.text);
-      assert.ok(result.text.includes("The balance does not cover that total"), result.text);
-      assert.equal(result.text.split("the ones new to the account are billed").length, 2, "said once, beside the fee");
-      assert.equal(result.structured.max_cost_credits, 500);
+      assert.ok(result.text.includes("1 company can be requested with `request_new_companies`, at no fee"), result.text);
+      assert.ok(result.text.includes("wait for their yes"), result.text);
+      assert.ok(!/0 credits|US\$0\.00|accepted_max_cost_credits|balance/.test(result.text), result.text);
+      assert.equal(result.text.split("the ones new to the account are billed").length, 2, "what it can lead to, said once");
+      assert.equal(result.structured.max_cost_credits, 0);
     });
 
     /** The usual match, with what an outbound feed would bill. */
@@ -901,6 +902,20 @@ describe("the developer MCP server", () => {
         status: 200,
         body: { ...(ACCOUNT_ROUTES["POST /api/mcp/managed-companies/match"] as object), delivery, ...over },
       });
+
+    it("shows a fee and asks for a yes to the total if the API ever reports one", async () => {
+      matchWith(null, { new_company_fee_credits: 500, max_cost_credits: 500, max_cost_usd: 0.5 });
+      const result = await call("match_companies", CALLS.match_companies![0]!, SIGNED_IN);
+      assert.ok(result.text.includes("at most 500 credits (US$0.50)"), result.text);
+      assert.ok(result.text.includes("wait for their yes") && result.text.includes("`accepted_max_cost_credits: 500`"), result.text);
+      assert.ok(result.text.includes("The balance does not cover that total"), result.text);
+
+      outages.set("/api/mcp/managed-companies/requests", { status: 200, body: { request, max_cost_credits: 500, max_cost_usd: 0.5 } });
+      const args = { companies: [{ website: "acme.example" }], accepted_max_cost_credits: 500 };
+      const done = await call("request_new_companies", args, SIGNED_IN);
+      assert.deepEqual(seen.at(-1)?.body, args);
+      assert.ok(done.text.includes("The fee is at most 500 credits (US$0.50)"), done.text);
+    });
 
     it("match_companies says up front what an outbound feed would bill, so that one question covers a long list", async () => {
       const args = CALLS.match_companies![0]!;
@@ -912,7 +927,7 @@ describe("the developer MCP server", () => {
         "The balance is 200 credits (US$0.20), and an outbound feed pauses when it runs out",
         "`accept_delivery_billing: true`",
         "these figures add up, so one question with the totals covers the whole list",
-        "Beyond the fee: an outbound feed that delivers the Managed Feed",
+        "- An outbound feed that delivers the Managed Feed, or a saved feed based on it, also sends the jobs",
       ]) {
         assert.ok(billed.text.includes(phrase), `${phrase}\n---\n${billed.text}`);
       }
@@ -975,23 +990,24 @@ describe("the developer MCP server", () => {
         ["add_companies", { company_ids: [COMPANY], accept_delivery_billing: "yes" }],
         ["add_companies", { company_ids: [COMPANY], accept_billing: true }],
         ["request_new_companies", { companies: [{ website: "acme.com", name: "Acme" }], accepted_max_cost_credits: 500 }],
-        ["request_new_companies", { companies: [{ website: "acme.com" }] }],
+        ["request_new_companies", { companies: [{ website: "acme.com" }], accepted_max_cost_credits: -1 }],
       ] as const) {
         assert.equal((await call(name, args, SIGNED_IN)).isError, true, JSON.stringify(args));
       }
       assert.deepEqual(seen, []);
     });
 
-    it("request_new_companies sends the total the user accepted, once, even when the answer is lost", async () => {
+    it("request_new_companies sends a request once, with a total of nothing, even when the answer is lost", async () => {
       const args = CALLS.request_new_companies![0]!;
       const done = await call("request_new_companies", args, SIGNED_IN);
-      assert.deepEqual(seen[0]?.body, args);
+      assert.deepEqual(seen[0]?.body, { ...args, accepted_max_cost_credits: 0 });
+      assert.ok(done.text.includes("There is no fee.") && !done.text.includes("0 credits"), done.text);
       assert.ok(done.text.includes("does not need to be sent again") && done.text.includes("the ones new to the account are billed"), done.text);
 
       seen = [];
       outages.set("/api/mcp/managed-companies/requests", { status: 502, body: {} });
       const lost = await call("request_new_companies", args, SIGNED_IN);
-      assert.equal(seen.length, 1, "a call that can cost money was sent again");
+      assert.equal(seen.length, 1, "a request was sent again");
       assert.ok(lost.text.includes("It may have gone through") && lost.text.includes("check_company_requests"), lost.text);
     });
 

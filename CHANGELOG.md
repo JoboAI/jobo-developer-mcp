@@ -13,6 +13,9 @@
 
 ### Changed
 
+- **Requesting a new company is free.** Jobo dropped the fee on 2026-12-23. `request_new_companies` no longer needs
+  `accepted_max_cost_credits`, and neither its texts nor the answers of `match_companies` name a price. If the API ever
+  reports a fee, the answers show it and the total has to be sent, as before.
 - **`add_companies` takes 500 companies per call**, up from 100. Its answer now has the counts, and the id and name of each
   company, so that a long list fits.
 
@@ -22,17 +25,17 @@
 - **The feed tools say how places match**: as a whole, by name or by country and state code, with `region` narrowing a `city` in the US,
   Canada and Australia only. `create_feed` no longer says that it checks places; it checks the other values.
 - **`add_companies` and `request_new_companies` are marked destructive** (`destructiveHint: true`). The first can make
-  an outbound feed deliver and bill the added companies' jobs, the second leads to a charge that no tool takes back.
+  an outbound feed deliver and bill the added companies' jobs, the second sends a request that no tool takes back.
   A client may now ask before it runs them.
 - **The request builders say when they rewrite a value.** `Remote` was turned into `remote` without a word; a warning
   now names each such value. Only the case of a language or country code is still corrected silently. `list_filters` no longer calls the display values invalid: the API understands
   them, but only the lowercase ones are documented.
 - **Tool descriptions and instructions state facts.** They say what a tool does, what it changes, what it
   costs and what the API refuses. Apart from how to fill in a parameter, they still tell the model one thing: to get the
-  user's yes before a paid request, a re-send or a delete, before it adds companies whose jobs an outbound feed may bill,
+  user's yes before a request for new companies, a re-send or a delete, before it adds companies whose jobs an outbound feed may bill,
   and before it runs a billed command. The instructions name no other server, and an
   answer about a low balance no longer links to a page that sells credits.
-- **What a new company can cost beyond its fee is said everywhere.** When an outbound feed delivers the Managed Feed, or
+- **What a new company can cost once it is added is said everywhere.** When an outbound feed delivers the Managed Feed, or
   a saved feed based on it, an added company's jobs are delivered and the new ones billed. `match_companies`,
   `add_companies`, `request_new_companies` and their answers now say so.
 - **A fault inside this server is reported as one**, where it used to read "Could not reach the Jobo API".
