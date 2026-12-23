@@ -419,7 +419,9 @@ From a checkout: `npm ci && npm run build && node dist/index.js --stdio`.
 | `server.json` | The MCP Registry | The manifest: the hosted endpoint, and the npm package's two ways to run (HTTP and `--stdio`). |
 | `glama.json` | Glama | Names the GitHub accounts that may manage a Glama listing of this repository, because it belongs to an organization. |
 | `llms-install.md` | Coding agents, Cline's marketplace | Install steps written for an agent to follow. |
-| `plugins/claude-code/` | Claude Code | The **Jobo Dev MCP** plugin: this server's address and two skills. The folder is a marketplace that Claude Code can add. |
+| `.claude-plugin/marketplace.json` | Claude Code | The plugin list that `/plugin marketplace add JoboAI/jobo-developer-mcp` reads. |
+| `.agents/plugins/marketplace.json` | Codex | The same for `codex plugin marketplace add JoboAI/jobo-developer-mcp`. Without it, Codex reads the list above and installs the plugin for Claude Code. |
+| `plugins/claude-code/` | Claude Code | The **Jobo Dev MCP** plugin: this server's address and two skills. |
 | `plugins/codex/` | Codex, ChatGPT | The **Jobo Dev** plugin: the same, for Codex. `submission/mcp.json` replaces the plugin's own in the ZIP for OpenAI. |
 | `plugins/pack.mjs` | The person who submits | Writes both ZIP files to `plugins/dist/`. It uploads nothing. |
 

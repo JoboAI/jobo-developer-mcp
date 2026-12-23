@@ -15,10 +15,8 @@ Two skills tell Claude Code how to do this in the right order: one for writing A
 
 ## Install
 
-From a copy of this repository:
-
 ```
-/plugin marketplace add ./plugins/claude-code
+/plugin marketplace add JoboAI/jobo-developer-mcp
 /plugin install jobo-dev-mcp@jobo
 ```
 

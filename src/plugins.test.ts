@@ -102,9 +102,13 @@ describe("the coding-agent plugins", () => {
       assert.equal(manifest.license, "MIT");
     }
     assert.equal(claude.version, codex.version);
-    for (const [path, name] of [["claude-code/.claude-plugin", claude.name], ["codex/.agents/plugins", codex.name]]) {
-      assert.deepEqual(json(ROOT, "plugins", path!, "marketplace.json").plugins.map((plugin: { name: string }) => plugin.name), [name]);
-    }
+    // Both lists sit at the top, where the apps look when someone adds this repository by name.
+    const claudeList = json(ROOT, ".claude-plugin/marketplace.json").plugins;
+    const codexList = json(ROOT, ".agents/plugins/marketplace.json").plugins;
+    assert.deepEqual(claudeList.map((plugin: { name: string }) => plugin.name), [claude.name]);
+    assert.deepEqual(codexList.map((plugin: { name: string }) => plugin.name), [codex.name]);
+    assert.equal(join(ROOT, claudeList[0].source), CLAUDE);
+    assert.equal(join(ROOT, codexList[0].source.path), CODEX);
     // Claude names a plugin's tool mcp__plugin_<plugin>_<server>__<tool> and takes 64 characters.
     for (const tool of Object.keys(TOOL_CATALOG)) {
       const full = `mcp__plugin_${claude.name}_jobo-dev__${tool}`;

@@ -10,6 +10,7 @@
 - **`match_companies` says so up front**, in `delivery`: the outbound feeds, the live jobs of the `matched` companies and
   the most those can cost. The figures of several calls add up, so a list of hundreds takes one question.
 - **Plugins for Claude Code (Jobo Dev MCP) and Codex (Jobo Dev)** in `plugins/`: this server's address and two skills each.
+  Both apps can add this repository by name and install from it.
 
 ### Changed
 

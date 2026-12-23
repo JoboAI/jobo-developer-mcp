@@ -1,7 +1,7 @@
 {
   "name": "jobo-dev-mcp",
   "displayName": "Jobo Dev MCP",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Look up Jobo ids and filter values, build checked Jobo API requests, and manage your Managed Feed companies and saved job feeds from Claude Code.",
   "author": {
     "name": "Jobo AI",

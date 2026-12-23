@@ -8,7 +8,7 @@
   "plugins": [
     {
       "name": "jobo-dev-mcp",
-      "source": "./jobo-dev-mcp",
+      "source": "./plugins/claude-code/jobo-dev-mcp",
       "description": "Look up Jobo ids and filter values, build checked Jobo API requests, and manage your Managed Feed companies and saved job feeds from Claude Code."
     }
   ]

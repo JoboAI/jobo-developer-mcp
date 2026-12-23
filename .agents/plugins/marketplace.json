@@ -8,7 +8,7 @@
       "name": "jobo-dev",
       "source": {
         "source": "local",
-        "path": "./jobo-dev"
+        "path": "./plugins/codex/jobo-dev"
       },
       "policy": {
         "installation": "AVAILABLE",

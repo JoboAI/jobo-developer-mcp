@@ -15,10 +15,8 @@ Two skills tell Codex how to do this in the right order: one for writing API cod
 
 ## Install
 
-From a copy of this repository:
-
 ```
-codex plugin marketplace add ./plugins/codex
+codex plugin marketplace add JoboAI/jobo-developer-mcp
 codex plugin add jobo-dev@jobo
 ```
 
