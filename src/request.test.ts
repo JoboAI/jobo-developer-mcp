@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { JOB_SEARCH_FILTERS } from "@jobo-ai/connector-core";
 
 import { BILLING_SUMMARY, describeSearchFilters } from "./contract.js";
 import {
@@ -15,6 +14,7 @@ import {
   shellQuote,
   toCurl,
 } from "./request.js";
+import { JOB_SEARCH_FILTERS } from "./search-contract.js";
 
 const ID = "b5e6f7a8-1234-5678-9abc-def012345678";
 

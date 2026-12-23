@@ -17,14 +17,12 @@ import {
   COMPANY_SIZES,
   DEFAULT_BASE_URL,
   INCLUDE_FIELDS,
-  JOB_SEARCH_FILTERS,
   LANGUAGES,
-  toJobSearchBody,
   type FilterDescriptor,
   type FilterKind,
   type FilterOptionsFacet,
-  type JobSearchFilters,
 } from "@jobo-ai/connector-core";
+import { JOB_SEARCH_FILTERS, toJobSearchBody, type JobSearchFilters } from "./search-contract.js";
 
 /** The public REST API. Not `JOBO_API_URL`: that is where this server calls, which may be an internal address. */
 export const PUBLIC_API_URL = DEFAULT_BASE_URL;

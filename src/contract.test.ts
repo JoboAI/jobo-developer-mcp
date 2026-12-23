@@ -8,12 +8,12 @@ import {
   DESCRIPTION_FORMATS,
   EMPLOYMENT_TYPES,
   EXPERIENCE_LEVELS,
-  JOB_SEARCH_FILTERS,
   SEARCH_SORTS,
   WORK_MODELS,
 } from "@jobo-ai/connector-core";
 
 import { FILTER_VALUE_FACETS, describeSearchFilters, filtersFedBy, fixedVocabularies } from "./contract.js";
+import { JOB_SEARCH_FILTERS } from "./search-contract.js";
 
 const contract = describeSearchFilters();
 const byName = new Map(contract.filters.map((filter) => [filter.name, filter]));

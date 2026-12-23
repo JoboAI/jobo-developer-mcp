@@ -4,6 +4,9 @@
 
 ### Added
 
+- **`company_is_agency` in `describe_search_filters` and `build_search_request`**: false leaves out jobs posted by
+  recruitment and staffing agencies, true returns only theirs.
+
 - **`add_companies` is refused until the user agrees to what outbound feeds bill.** When a running outbound feed delivers
   the Managed Feed, or a saved feed based on it, the API adds nothing without `accept_delivery_billing: true` and says
   what it would cost. Accounts that would not be billed notice nothing.

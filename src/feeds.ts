@@ -9,10 +9,11 @@
  * Feed names, job titles and company names are printed as data on their own line.
  */
 
-import { COMPANY_REVENUES, COMPANY_SIZES, JOB_SEARCH_FILTERS } from "@jobo-ai/connector-core";
+import { COMPANY_REVENUES, COMPANY_SIZES } from "@jobo-ai/connector-core";
 import { z } from "zod";
 
 import { sentence } from "./errors.js";
+import { JOB_SEARCH_FILTERS } from "./search-contract.js";
 
 export const FEED_BASES = ["all", "managed"] as const;
 export const FEED_OPERATORS = ["in", "not_in", "any", "none", "gte", "lte", "is"] as const;

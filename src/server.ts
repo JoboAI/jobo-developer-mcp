@@ -35,7 +35,6 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import type { AuthInfo } from "@modelcontextprotocol/server";
 import {
-  JOB_SEARCH_FILTERS,
   type FilterDescriptor,
   type FilterOptionsResponse,
   type OccupationTaxonomyResponse,
@@ -140,6 +139,7 @@ import {
 } from "./signals-contract.js";
 import { buildSignalsRequest } from "./signals-request.js";
 import { ACCOUNT_TIMEOUT_MS, ENDPOINTS, callApi, type CallOptions, type EndpointName } from "./upstream.js";
+import { JOB_SEARCH_FILTERS } from "./search-contract.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  The catalogue

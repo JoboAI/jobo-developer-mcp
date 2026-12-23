@@ -16,13 +16,9 @@
 
 import {
   INCLUDE_FIELDS,
-  JOB_SEARCH_FILTERS,
   NARROWING_FILTER_KEYS,
-  toJobSearchBody,
   type FilterDescriptor,
-  type JobSearchFilters,
   type JobSearchPaging,
-  type JobSearchRequest,
 } from "@jobo-ai/connector-core";
 
 import { API_KEY_ENV } from "./auth.js";
@@ -40,6 +36,7 @@ import {
   hasClosedVocabulary,
   lookupFor,
 } from "./contract.js";
+import { JOB_SEARCH_FILTERS, toJobSearchBody, type JobSearchFilters, type JobSearchRequest } from "./search-contract.js";
 
 export interface Finding {
   /** The parameter the finding is about. */
