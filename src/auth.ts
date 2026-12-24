@@ -2,7 +2,7 @@
  * Who a tool call is made as.
  *
  * Two ways in, on one header. A signed-in user's client sends an OAuth access
- * token, which runs every tool. A developer's own setup may send a Jobo API key
+ * token, which carries the permissions they chose. A developer may send a Jobo API key
  * instead, which runs the lookups and nothing on the account: its companies and
  * its saved feeds each need a permission their owner approved on the consent
  * screen, and a key pasted into a config file never went through one. Tools that
@@ -171,7 +171,8 @@ export function signInRequiredMessage(tool: string, endpointUrl: string, local: 
     `\`${tool}\` was not run: it works on your Jobo account, so it needs you to sign in. An API key cannot call it.`,
     local
       ? "This copy of the server runs locally and has no sign-in. Add the hosted server and sign in to it:"
-      : "Remove this server's entry (the one with the API key in its header), add it again without a key, and sign in:",
+      : "An older OAuth connection with the `api` scope can send a key even if you never entered one. " +
+        "If you added an API key header yourself, remove it. Reconnect to Jobo Developer with OAuth and approve the permission this tool needs.",
     "",
     signInHint(endpointUrl),
   ].join("\n");

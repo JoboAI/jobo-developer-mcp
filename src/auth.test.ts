@@ -103,6 +103,13 @@ describe("reading an access token, without trusting it", () => {
 });
 
 describe("signInRequiredMessage", () => {
+  it("explains an OAuth-issued key without assuming the user configured a header", () => {
+    const text = signInRequiredMessage("list_feeds", ENDPOINT);
+    assert.ok(text.includes("OAuth connection with the `api` scope"));
+    assert.ok(text.includes("If you added an API key header"));
+    assert.ok(text.includes("Reconnect to Jobo Developer"));
+  });
+
   it("gives the steps for Claude Code and Codex, and never a header", () => {
     const text = signInRequiredMessage("delete_feed", ENDPOINT);
     assert.ok(text.includes("`delete_feed` was not run"));

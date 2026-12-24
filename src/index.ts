@@ -35,6 +35,8 @@ import {
   API_KEYS_URL,
   API_KEY_ENV,
   FEEDS_SCOPE,
+  LOOKUP_SCOPE,
+  MANAGED_SCOPE,
   SCOPES,
   STDIO,
   apiKeyFromHeaders,
@@ -107,14 +109,20 @@ declare global {
 
 type Challenge = "invalid_request" | "invalid_token" | "insufficient_scope";
 
-/** Refuse at the HTTP layer, naming where to sign in and every scope one sign-in should ask for. */
-function challenge(res: express.Response, error: Challenge, description: string): void {
+const PERMISSIONS = {
+  [LOOKUP_SCOPE]: "look up companies, filters and locations",
+  [MANAGED_SCOPE]: "manage your companies",
+  [FEEDS_SCOPE]: "manage your saved feeds",
+};
+
+/** Offer every permission on connection. On a partial grant, ask only for the missing ones. */
+function challenge(res: express.Response, error: Challenge, description: string, scopes: readonly string[] = SCOPES): void {
   res
     .status(error === "insufficient_scope" ? 403 : 401)
     .header(
       "WWW-Authenticate",
       `Bearer realm="${PUBLIC_URL}", error="${error}", error_description="${description}", ` +
-        `resource_metadata="${RESOURCE_METADATA_URL}", scope="${SCOPES.join(" ")}"`,
+        `resource_metadata="${RESOURCE_METADATA_URL}", scope="${scopes.join(" ")}"`,
     )
     .json({ error, error_description: description });
 }
@@ -139,12 +147,16 @@ function toolsCalled(messages: Message[]): ToolEntry[] {
 function authenticate(req: express.Request, res: express.Response, next: express.NextFunction): void {
   const sent = apiKeyFromHeaders(req.headers);
   const messages = messagesIn(req.body);
-  const connecting = messages.some((message) => HANDSHAKES.includes(message?.method));
   const called = toolsCalled(messages);
-  const account = called.flatMap((entry) => (entry.access === "sign-in" ? [entry.scope] : []));
   if (!sent) {
+    // ChatGPT probes /mcp before sending a JSON-RPC request. The SDK would
+    // answer an empty POST with 415 and omit the challenge that guides scope selection.
+    const probe = req.method === "POST" && (!req.body || Object.keys(req.body).length === 0);
+    const connecting = probe || messages.some((message) => HANDSHAKES.includes(message?.method));
     if (connecting || called.some((entry) => entry.access !== "none")) {
-      const orKey = account.length > 0 ? "" : ` Or send a Jobo API key as a Bearer token: ${API_KEYS_URL}`;
+      const orKey = called.some((entry) => entry.access === "sign-in")
+        ? ""
+        : ` Or send a Jobo API key as a Bearer token: ${API_KEYS_URL}`;
       challenge(res, "invalid_request", `Sign in to Jobo to use this ${connecting ? "server" : "tool"}.${orKey}`);
       return;
     }
@@ -162,10 +174,11 @@ function authenticate(req: express.Request, res: express.Response, next: express
       challenge(res, "invalid_token", "The access token was rejected");
       return;
     }
-    const missing = account.find((scope) => lacksScope(sent, scope));
-    if (missing) {
-      const what = missing === FEEDS_SCOPE ? "saved feeds" : "companies";
-      challenge(res, "insufficient_scope", `Sign in again and allow this app to manage your ${what}`);
+    const required = called.flatMap((entry) => (entry.access === "none" ? [] : [entry.scope]));
+    const missing = SCOPES.filter((scope) => required.includes(scope) && lacksScope(sent, scope));
+    if (missing.length > 0) {
+      const permissions = missing.map((scope) => PERMISSIONS[scope]).join(" and ");
+      challenge(res, "insufficient_scope", `Sign in again and allow this app to ${permissions}`, missing);
       return;
     }
   }

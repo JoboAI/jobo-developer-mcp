@@ -10,7 +10,7 @@ and never reads a signal.
 - **Transport:** Streamable HTTP, single `/mcp` endpoint, stateless. Serves MCP spec **2026-07-28** natively
   and every 2025-era client through the built-in legacy fallback (SDK v2 `createMcpHandler`, one factory
   for both eras). Same stack as the job-search server in `../mcp`.
-- **Auth:** sign in with your Jobo account (OAuth 2.1), which runs every tool. A Jobo API key sent as
+- **Auth:** sign in with your Jobo account (OAuth 2.1) and choose which permissions to grant. A Jobo API key sent as
   `Authorization: Bearer <key>` runs the three `find_` lookups only. Five tools need neither.
 - **Cost:** the tools are free. An outbound feed that delivers the Managed Feed or a saved feed also
   delivers, and bills, the new jobs that a company or a changed condition brings into it. No tool calls an endpoint that bills for jobs or signals, and a
@@ -33,8 +33,10 @@ meant to be written into code.
 
 ## Setup
 
-The hosted server runs at `https://dev-mcp.jobo.world/mcp`. Add it, sign in once in the browser, and every
-tool works. To run your own copy instead, see [Self-hosting](#self-hosting), or
+The hosted server runs at `https://dev-mcp.jobo.world/mcp`. Add it and sign in through the browser.
+The permissions start checked. Clear any you don't want to grant. If an older OAuth connection shows
+only the `api` scope, reconnect and approve the permissions you want to use.
+To run your own copy, see [Self-hosting](#self-hosting), or
 [Local mode](#local-mode-stdio) for a client that starts the server itself. Every coding agent and IDE
 with a Jobo guide has its exact setup at `jobo.world/integrations/<client>`, or from `jobo mcp <client>`.
 
@@ -310,18 +312,17 @@ billed, or uses a method or path the tool did not declare (and fails if a new to
 
 ## Auth model
 
-Connecting takes a sign-in or an API key. A handshake (`initialize`, `server/discover`) with neither is refused with
-an HTTP `401` and a `WWW-Authenticate` challenge, and so is a tool that needs a credential, before the MCP layer sees
-the call: that is what makes a client open its sign-in. The handshake matters most. Claude, for one, decides how a
-connector signs in from the answer to it: a server that answers openly is saved as needing no sign-in, and changing
-that means removing the connector and adding it again.
+Connecting takes a sign-in or an API key. An empty `POST /mcp` probe and a handshake (`initialize`, `server/discover`)
+without credentials receive an HTTP `401` and a `WWW-Authenticate` challenge. The same applies to any tool
+that needs a credential. Clients use this challenge to start sign-in and select the scopes to request.
 
 `tools/list` and the five contract tools are the same for every caller and touch no upstream, so a stateless call
 that skips the handshake is answered without a credential. Jobo's website assistant reads the tool list that way.
 
-The challenge names `/.well-known/oauth-protected-resource` and asks for all three permissions at once
-(`jobs:read`, `managed:write`, `feeds:write`), so there is one consent screen. An expired token gets the same `401`. A token without the
-permission a tool needs gets a `403` with `insufficient_scope`.
+The challenge names `/.well-known/oauth-protected-resource` and asks for all three permissions on one consent screen.
+`jobs:read` enables live lookups, `managed:write` manages companies and `feeds:write` manages saved feeds.
+An expired token gets a `401`. A token missing a permission for the requested tools gets a `403` with
+`insufficient_scope` and only the missing scopes in the challenge.
 
 The sign-in server is Jobo's portal (`OAUTH_AUTH_SERVER_URL`). This server forwards the token and does not verify
 it: it reads the expiry and the permissions only to answer sooner, and the API's own check is the one that

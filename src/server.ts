@@ -146,19 +146,21 @@ import { JOB_SEARCH_FILTERS } from "./search-contract.js";
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * What a tool runs on. `none`: nothing, it never reaches the API. `key`: a
- * sign-in or an API key. `sign-in`: a signed-in user only, who gave this app the
- * permission in `scope`.
+ * The OAuth scope each live tool requires. Lookups also accept an API key.
+ * A tool with `none` never reaches the API.
  */
-type ToolAccess = { access: "none" | "key" } | { access: "sign-in"; scope: typeof MANAGED_SCOPE | typeof FEEDS_SCOPE };
+type ToolAccess =
+  | { access: "none" }
+  | { access: "key"; scope: typeof LOOKUP_SCOPE }
+  | { access: "sign-in"; scope: typeof MANAGED_SCOPE | typeof FEEDS_SCOPE };
 
 /** With the upstream endpoints the tool may call. A call to any other is refused. */
 export type ToolEntry = ToolAccess & { upstream: readonly EndpointName[] };
 
 export const TOOL_CATALOG = {
-  find_companies: { access: "key", upstream: ["companiesSuggest"] },
-  find_filter_values: { access: "key", upstream: ["filterOptions", "occupations"] },
-  find_locations: { access: "key", upstream: ["locationsSuggest"] },
+  find_companies: { access: "key", scope: LOOKUP_SCOPE, upstream: ["companiesSuggest"] },
+  find_filter_values: { access: "key", scope: LOOKUP_SCOPE, upstream: ["filterOptions", "occupations"] },
+  find_locations: { access: "key", scope: LOOKUP_SCOPE, upstream: ["locationsSuggest"] },
   list_filters: { access: "none", upstream: [] },
   describe_search_filters: { access: "none", upstream: [] },
   build_search_request: { access: "none", upstream: [] },
@@ -269,8 +271,8 @@ function meta(tool: ToolName): Record<string, unknown> {
   const entry: ToolEntry = TOOL_CATALOG[tool];
   const key = { none: "not-needed", key: "required", "sign-in": "not-accepted" }[entry.access];
   if (STDIO) return { [API_KEY_META]: key };
-  const scopes = [entry.access === "sign-in" ? entry.scope : LOOKUP_SCOPE];
-  return { [API_KEY_META]: key, securitySchemes: [entry.access === "none" ? { type: "noauth" } : { type: "oauth2", scopes }] };
+  const scheme = entry.access === "none" ? { type: "noauth" } : { type: "oauth2", scopes: [entry.scope] };
+  return { [API_KEY_META]: key, securitySchemes: [scheme] };
 }
 
 /**

@@ -27,6 +27,7 @@ const EVERY_SCOPE = "jobs:read managed:write feeds:write";
 const TOKEN = token({ sub: "user", scope: EVERY_SCOPE, exp: 4102444800 });
 const REFUSED_TOKEN = token({ sub: "gone", scope: EVERY_SCOPE, exp: 4102444800 });
 const SIGNED_IN = { authorization: `Bearer ${TOKEN}` };
+const FEEDS_ONLY = { authorization: `Bearer ${token({ sub: "user", scope: "feeds:write", exp: 4102444800 })}` };
 
 const MODERN = "2026-07-28";
 
@@ -184,7 +185,9 @@ describe("the developer MCP server", () => {
         res.end(JSON.stringify(body));
       };
       if (url.pathname.startsWith("/api/mcp/")) {
-        if (req.headers.authorization !== `Bearer ${TOKEN}`) return send(401, {});
+        const feedsOnly = req.headers.authorization === FEEDS_ONLY.authorization;
+        if (feedsOnly && !url.pathname.startsWith("/api/mcp/feeds")) return send(403, {});
+        if (!feedsOnly && req.headers.authorization !== SIGNED_IN.authorization) return send(401, {});
         const failing = outages.get(url.pathname);
         if (failing) return send(failing.status, failing.body);
         const answer =
@@ -352,6 +355,17 @@ describe("the developer MCP server", () => {
   // ── Discovery ──────────────────────────────────────────────────────────────
 
   describe("discovery", () => {
+    it("gives a client probing with an empty POST the OAuth challenge before MCP media-type checks", async () => {
+      const empty = await fetch(`${base}/mcp`, { method: "POST" });
+      for (const response of [empty, await legacy({})]) {
+        assert.equal(response.status, 401);
+        const challenge = response.headers.get("www-authenticate") ?? "";
+        assert.ok(challenge.includes('resource_metadata="https://dev-mcp.jobo.world/.well-known/oauth-protected-resource"'), challenge);
+        assert.ok(challenge.includes(`scope="${EVERY_SCOPE}"`), challenge);
+      }
+      assert.deepEqual(seen, []);
+    });
+
     // Claude and others fix how a server signs people in from the answer to this first request.
     it("asks for a sign-in when a client connects with no credential, in both protocol eras", async () => {
       for (const res of [await modern("server/discover"), await legacy(INITIALIZE)]) {
@@ -559,6 +573,7 @@ describe("the developer MCP server", () => {
 
     it("says where to sign in, on both paths a client looks, and is not itself the sign-in server", async () => {
       assert.equal((await fetch(`${base}/mcp`, { headers: { accept: "text/event-stream" } })).status, 405);
+      assert.equal((await fetch(`${base}/mcp`, { method: "DELETE" })).status, 405);
       for (const path of ["", "/mcp"]) {
         const res = await fetch(`${base}/.well-known/oauth-protected-resource${path}`);
         assert.equal(res.status, 200);
@@ -861,16 +876,35 @@ describe("the developer MCP server", () => {
       assert.deepEqual(seen, []);
     });
 
-    it("asks for each tool's own permission, and names it", async () => {
-      const only = (scope: string) => ({ authorization: `Bearer ${token({ scope, exp: 4102444800 })}` });
-      const companies = await refused("add_companies", CALLS.add_companies![0]!, only("jobs:read feeds:write"));
-      const feeds = await refused("delete_feed", CALLS.delete_feed![0]!, only("jobs:read managed:write"));
-      for (const { status, challenge } of [companies, feeds]) {
+    it("asks only for the missing permission when the user approved a subset", async () => {
+      const jobsOnly = { authorization: `Bearer ${token({ scope: "jobs:read", exp: 4102444800 })}` };
+      for (const [name, granted, scope, permission] of [
+        ["find_filter_values", FEEDS_ONLY, "jobs:read", "look up companies, filters and locations"],
+        ["add_companies", jobsOnly, "managed:write", "manage your companies"],
+        ["list_feeds", jobsOnly, "feeds:write", "manage your saved feeds"],
+        ["delete_feed", jobsOnly, "feeds:write", "manage your saved feeds"],
+      ] as const) {
+        const { status, challenge } = await refused(name, CALLS[name]![0]!, granted);
         assert.equal(status, 403);
-        assert.ok(challenge.includes('error="insufficient_scope"') && challenge.includes(`scope="${EVERY_SCOPE}"`), challenge);
+        assert.ok(challenge.includes('error="insufficient_scope"') && challenge.includes(`scope="${scope}"`), challenge);
+        assert.ok(challenge.includes(permission), challenge);
       }
-      assert.ok(companies.challenge.includes("manage your companies"));
-      assert.ok(feeds.challenge.includes("manage your saved feeds"));
+      assert.deepEqual(seen, []);
+    });
+
+    it("lets a feeds-only sign-in list saved feeds and use the public tools", async () => {
+      assert.equal((await call("list_filters", {}, FEEDS_ONLY)).isError, false);
+      assert.equal((await call("list_feeds", {}, FEEDS_ONLY)).isError, false);
+      assert.deepEqual(seen.map((request) => request.path), ["/api/mcp/feeds"]);
+    });
+
+    it("challenges once for every missing permission in a batch", async () => {
+      const batch = ["find_locations", "add_companies", "find_companies", "list_feeds"].map((name, id) => ({
+        jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: CALLS[name]![0] },
+      }));
+      const response = await legacy(batch, FEEDS_ONLY);
+      assert.equal(response.status, 403);
+      assert.match(response.headers.get("www-authenticate") ?? "", /scope="jobs:read managed:write"/);
       assert.deepEqual(seen, []);
     });
 
