@@ -10,6 +10,7 @@
   },
   "files": [
     "dist",
+    "icon.png",
     "!dist/**/*.test.js",
     "!dist/**/*.test.d.ts",
     "README.md",

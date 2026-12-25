@@ -27,8 +27,7 @@ export const SERVER_DESCRIPTION =
   "Look up Jobo ids and filter values, fill your Managed Feed and build saved feeds as you code.";
 export const SERVER_WEBSITE = "https://jobo.world/docs";
 export const SERVER_ICONS = [
-  { src: "https://jobo.world/apple-touch-icon.png", mimeType: "image/png", sizes: ["180x180"] },
-  { src: "https://jobo.world/favicon.svg", mimeType: "image/svg+xml", sizes: ["any"] },
+  { src: new URL("icon.png", ENDPOINT_URL).href, mimeType: "image/png", sizes: ["512x512"] },
 ];
 
 /**

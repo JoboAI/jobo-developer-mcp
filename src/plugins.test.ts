@@ -157,6 +157,7 @@ describe("the coding-agent plugins", () => {
   it("have square icons of a size both directories take", () => {
     for (const file of [join(CLAUDE, "assets/icon.png"), join(CODEX, "assets/logo.png"), join(CODEX, "assets/logo-dark.png")]) {
       assert.deepEqual(pngSize(file), [512, 512]);
+      assert.deepEqual(readFileSync(file), readFileSync(join(ROOT, "icon.png")));
     }
     assert.equal(claude.icon, "./assets/icon.png");
     for (const path of [listing.logo, listing.logoDark, listing.composerIcon]) assert.ok(existsSync(join(CODEX, path)), path);

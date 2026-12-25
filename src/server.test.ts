@@ -483,6 +483,7 @@ describe("the developer MCP server", () => {
       assert.equal(init.status, 200);
       const { result } = await rpc(init);
       assert.equal(result.serverInfo.name, "jobo-developer");
+      assert.deepEqual(result.serverInfo.icons, manifest.icons);
       for (const phrase of [
         "None of them searches jobs or reads signals",
         "billed per job returned",
@@ -619,6 +620,18 @@ describe("the developer MCP server", () => {
       assert.equal(preflight.headers.get("access-control-allow-methods"), "GET");
     });
 
+    it("serves the advertised 512px icon without authentication", async () => {
+      assert.deepEqual(manifest.icons, [
+        { src: "https://dev-mcp.jobo.world/icon.png", mimeType: "image/png", sizes: ["512x512"] },
+      ]);
+      const response = await fetch(`${base}/icon.png`, { redirect: "error" });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("content-type"), "image/png");
+      const png = Buffer.from(await response.arrayBuffer());
+      assert.deepEqual(png, readFileSync(new URL("../icon.png", import.meta.url)));
+      assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [512, 512]);
+    });
+
     it("keeps the card in step with the registry manifest, package.json and server/discover", async () => {
       const card = await (await fetch(`${base}/mcp/server-card`)).json();
       assert.equal(manifest.name, "world.jobo/developer");
@@ -637,6 +650,7 @@ describe("the developer MCP server", () => {
       // A card should not contradict the live answer.
       const { result } = await rpc(await modern("server/discover", {}, BEARER));
       const info = result._meta["io.modelcontextprotocol/serverInfo"];
+      assert.deepEqual(card.icons, info.icons);
       assert.equal(card.version, info.version);
       assert.equal(card.title, info.title);
       assert.equal(card.description, info.description);

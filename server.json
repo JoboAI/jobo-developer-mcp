@@ -7,18 +7,9 @@
   "websiteUrl": "https://jobo.world/docs",
   "icons": [
     {
-      "src": "https://jobo.world/apple-touch-icon.png",
+      "src": "https://dev-mcp.jobo.world/icon.png",
       "mimeType": "image/png",
-      "sizes": [
-        "180x180"
-      ]
-    },
-    {
-      "src": "https://jobo.world/favicon.svg",
-      "mimeType": "image/svg+xml",
-      "sizes": [
-        "any"
-      ]
+      "sizes": ["512x512"]
     }
   ],
   "remotes": [

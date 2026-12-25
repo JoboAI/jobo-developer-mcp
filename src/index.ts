@@ -23,6 +23,7 @@
  * variable; nothing listens on a port, and there is no sign-in.
  */
 
+import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 
 import express from "express";
@@ -196,6 +197,12 @@ function authenticate(req: express.Request, res: express.Response, next: express
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const app = express();
+
+const iconPath = fileURLToPath(new URL("../icon.png", import.meta.url));
+app.get("/icon.png", (_req, res) => {
+  res.set("Access-Control-Allow-Origin", "*").sendFile(iconPath, { maxAge: "1h" });
+});
+
 app.use(express.json({ limit: "1mb" }));
 
 // Server Card (SEP-2127) and the AI Catalog pointing at it: who the server is
