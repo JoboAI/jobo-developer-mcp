@@ -7,6 +7,10 @@ write out the request for them, for job search and for Hiring Signals. For a sig
 companies to their Managed Feed and makes, changes and deletes their saved feeds. It never runs a job search
 and never reads a signal.
 
+Two videos of about four minutes show it at work:
+[add company jobs to your own tool with Claude Code](https://youtu.be/K9Scv6DIX6Q) and
+[add a jobs tab to an app with Codex](https://youtu.be/bVXVNsUkSOg).
+
 - **Transport:** Streamable HTTP, single `/mcp` endpoint, stateless. Serves MCP spec **2026-07-28** natively
   and every 2025-era client through the built-in legacy fallback (SDK v2 `createMcpHandler`, one factory
   for both eras). Same stack as the job-search server in `../mcp`.

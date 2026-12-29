@@ -4,6 +4,8 @@ Look up Jobo ids and filter values, build checked API requests, and manage your 
 
 It works for developers with a [Jobo](https://jobo.world) account who build on the Jobo jobs API, on Hiring Signals or on saved job feeds.
 
+Four-minute video: [How to add a jobs tab to an app with Codex](https://youtu.be/bVXVNsUkSOg).
+
 ## What it does
 
 - **Looks values up.** Company ids, occupation ids, places, and the values that each filter accepts.

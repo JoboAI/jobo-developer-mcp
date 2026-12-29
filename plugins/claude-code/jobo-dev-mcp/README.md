@@ -4,6 +4,8 @@ Look up Jobo ids and filter values, build checked API requests, and manage your 
 
 It works for developers with a [Jobo](https://jobo.world) account who build on the Jobo jobs API, on Hiring Signals or on saved job feeds.
 
+Four-minute video: [How to add company jobs to your own tool with Claude Code](https://youtu.be/K9Scv6DIX6Q).
+
 ## What it does
 
 - **Looks values up.** Company ids, occupation ids, places, and the values that each filter accepts.
