@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 ### Added
+
+- **Two videos in the README**: adding company jobs to your own tool with Claude Code, and a jobs tab with Codex.
 
 - **`company_is_agency` in `describe_search_filters` and `build_search_request`**: false leaves out jobs posted by
   recruitment and staffing agencies, true returns only theirs.

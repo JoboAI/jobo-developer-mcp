@@ -3,7 +3,7 @@
   "name": "world.jobo/developer",
   "title": "Jobo Developer",
   "description": "Look up Jobo ids and filter values, fill your Managed Feed and build saved feeds as you code.",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "websiteUrl": "https://jobo.world/docs",
   "icons": [
     {
@@ -38,7 +38,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "jobo-developer-mcp",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "runtimeHint": "npx",
       "transport": {
         "type": "streamable-http",
@@ -57,7 +57,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "jobo-developer-mcp",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
