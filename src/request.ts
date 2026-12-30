@@ -723,8 +723,7 @@ export function buildSearchRequest(input: Record<string, unknown>): BuildResult 
       note:
         `Sending this request is billed per job returned, up to ${maxJobs} jobs (its page_size). The plan's ` +
         "included jobs are used first; after them each job is charged at the account's pay-as-you-go rate, " +
-        `which depends on the account's pricing and is published at ${BILLING_DOCS_URL}. An empty page is free. ` +
-        "A sandbox key (jbe_test_…) runs it against fictional jobs at no charge.",
+        `which depends on the account's pricing and is published at ${BILLING_DOCS_URL}. An empty page is free.`,
     },
   };
 }

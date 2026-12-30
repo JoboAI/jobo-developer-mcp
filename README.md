@@ -122,9 +122,6 @@ uses neither, so it also runs in [local mode](#local-mode-stdio) without a key.
 | `describe_signal_filters` | nothing | The Hiring Signals contract for `GET /api/signals` and `GET /api/companies/{id}/signals`: each filter's type, values or range and what it matches, which filters the per-company endpoint takes, the focus-filter rule, paging, what a read costs, and how to poll for new signals. |
 | `build_signals_request` | nothing | A set of signals filters, checked against that contract → the `GET` request (URL with its query string, headers), a `curl` command, a PowerShell command and a `jobo signals` command. **It does not send the request.** |
 
-A sandbox key (`jbe_test_…`) cannot use the lookups: the sandbox serves job search and lookups by id only.
-It cannot read signals either.
-
 ### The Managed Feed's companies
 
 Sign-in only, permission `managed:write`.

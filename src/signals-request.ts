@@ -524,7 +524,7 @@ export function buildSignalsRequest(input: Record<string, unknown>): SignalsBuil
         `Sending this request is billed per signal returned, up to ${effectiveLimit} signals (its limit), at ten times ` +
         "the price of a job on the account's pricing. The plan's included signals are used first, then the wallet; the " +
         "Unlimited plan has no per-signal charge. A request that returns nothing is free, and a signal read again is " +
-        "billed again. A sandbox key (jbe_test_…) cannot read signals.",
+        "billed again.",
     },
     notes,
   };

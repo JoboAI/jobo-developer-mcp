@@ -219,10 +219,10 @@ export function apiKeyErrorMessage(
         ? `\`${tool}\` was not run: the value of the ${API_KEY_ENV} environment variable is not a Jobo API key.`
         : `\`${tool}\` was not run: the value this server received as the Jobo API key is not a Jobo API key.`,
       local
-        ? "Keys start with jbe_live_ or jbe_test_ and are 74 characters long. If the client config writes the value " +
+        ? "Keys start with jbe_live_ and are 74 characters long. If the client config writes the value " +
           `as a placeholder (\${${API_KEY_ENV}}), check that the client expands it; an unexpanded placeholder ` +
           "arrives here as plain text."
-        : "Keys start with jbe_live_ or jbe_test_ and are 74 characters long. If the header is written with an " +
+        : "Keys start with jbe_live_ and are 74 characters long. If the header is written with an " +
           `environment variable (\${${API_KEY_ENV}}), check that the variable is set where the MCP client starts ` +
           "and that the client expands it; an unexpanded placeholder arrives here as plain text.",
       "",

@@ -509,8 +509,8 @@ export function describeSignalFilters(): SignalFilterContract {
         "occupation?, seniority?, topics, topic_category?, job_countries, job_regions, job_cities } and " +
         "evidence_job_ids (up to five; each is free to read with `GET /api/jobs/{id}`).",
       "Errors: 400 for a bad filter (the body names it), 402 when the page cannot be paid for, 403 with code " +
-        "`account_key_required` for a key that belongs to no account, 404 `not_available_in_sandbox` for a sandbox " +
-        "key (jbe_test_…), and 429 over the rate limit (without a subscription: 20 a minute, 200 an hour, 1,000 a " +
+        "`account_key_required` for a key that belongs to no account, " +
+        "and 429 over the rate limit (without a subscription: 20 a minute, 200 an hour, 1,000 a " +
         "day). Never retry a request whose answer was lost (a timeout, a dropped connection, a 500): it may have " +
         "been billed.",
     ],

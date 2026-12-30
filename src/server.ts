@@ -227,8 +227,7 @@ export const SERVER_INSTRUCTIONS =
   `In the code being written: ${BILLING_SUMMARY} ` +
   "Hiring Signals are billed per signal returned, at ten times the price of a job, and a signal read again is billed " +
   "again. `build_search_request` and `build_signals_request` never send the request. Running the command they return " +
-  "does, and is billed: get the user's yes first. A sandbox key (jbe_test_…) runs search against fictional jobs at no charge and cannot read " +
-  "signals.\n\n" +
+  "does, and is billed: get the user's yes first.\n\n" +
   (STDIO
     ? "Access: the three `find_` tools call the Jobo API with the developer's own API key, read from the " +
       `\`${API_KEY_ENV}\` environment variable this server was started with. The company and saved-feed tools need the hosted ` +
@@ -326,9 +325,9 @@ const failure = (tool: ToolName, ctx: Ctx) => (err: unknown) => {
 
 const KEYED =
   (STDIO
-    ? `Needs the Jobo API key in the \`${API_KEY_ENV}\` environment variable; `
-    : "Needs a Jobo sign-in, or an API key in this server's `Authorization: Bearer` header; ") +
-  "a sandbox key (jbe_test_…) cannot use it. Free: rate limited, never billed.";
+    ? `Needs the Jobo API key in the \`${API_KEY_ENV}\` environment variable. `
+    : "Needs a Jobo sign-in, or an API key in this server's `Authorization: Bearer` header. ") +
+  "Free: rate limited, never billed.";
 const SIGNED_IN = STDIO
   ? `Works on the hosted server only (${ENDPOINT_URL}), where the user signs in.`
   : "Needs a Jobo sign-in; an API key cannot call it.";

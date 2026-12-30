@@ -74,7 +74,7 @@ describe("describe_signal_filters", () => {
     assert.ok(!/five minutes|skip any|overlap is billed/.test(contract.polling), `the old overlap recipe: ${contract.polling}`);
     // The old overlap recipe was 650 characters; an agent reads this in a tool result.
     assert.ok(contract.polling.length <= 760, `the recipe grew to ${contract.polling.length} characters`);
-    assert.ok(contract.notes.some((note) => note.includes("account_key_required") && note.includes("not_available_in_sandbox")));
+    assert.ok(contract.notes.some((note) => note.includes("account_key_required")));
     assert.ok(contract.notes.some((note) => note.includes("unknown `type`")));
   });
 
